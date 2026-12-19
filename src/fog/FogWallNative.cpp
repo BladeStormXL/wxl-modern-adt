@@ -34,6 +34,11 @@ namespace wxl_modern_adt::fog::wall
         float g_beforeCamera[3] = {};
         float g_beforeToView[3][4] = {};
         int g_beforeMode = -1;
+        /// The frame before's far end of the slices: the history is laid out along them, so a new far end starts it again.
+        float g_beforeFar = 0.0f;
+        /// The far end last told in the log, and when.
+        float g_toldFar = 0.0f;
+        uint64_t g_toldFarMs = 0;
         uint32_t g_nativeFrames = 0;
         uint64_t g_clockStart = 0;
         /// A camera that moved this far since the frame before starts the volume's history again (a teleport); a chosen value.
@@ -45,6 +50,8 @@ namespace wxl_modern_adt::fog::wall
         {
             uint32_t frames = 0, written = 0, deep = 0, underwater = 0, refused = 0, history = 0;
             float nearest = 3.4e38f, farthest = -3.4e38f;
+            /// The slices' far end over the frames written (the far clip's, volumetric::FarOf).
+            float farLeast = 3.4e38f, farMost = 0.0f;
             /// The other sources: frames that had some, written, their sums and most, left out, most rows.
             uint32_t sourceFrames = 0, sourceWritten = 0, vfogSum = 0, liquidSum = 0, vfogMost = 0, liquidMost = 0, sourcesLeft = 0, rowsMost = 0;
             uint64_t since = 0;
@@ -137,11 +144,12 @@ namespace wxl_modern_adt::fog::wall
             if (t.frames)
                 wxl::Log::Info("fog wall (native): the last minute: map {}: {} frames, {} written as the volumetric fog's four passes ({}), {} "
                                "with the camera too deep inside to see it, {} under a liquid, {} refused{}; the camera {:.0f} to {:.0f} yards "
-                               "inside the frontier, now {:.0f}; {} frames with the frame before kept; style {}; the passes' GPU time in the "
-                               "renderer's log (\"by program: wxl-modern-adt/vfog_...\")",
+                               "inside the frontier, now {:.0f}; {} frames with the frame before kept; the froxels' far end {:.0f} to {:.0f} "
+                               "yards (the far clip's); style {}; the passes' GPU time in the renderer's log (\"by program: wxl-modern-adt/vfog_...\")",
                                g_map, t.frames, t.written, g_nativeMode == 2 ? "plain and unlit" : "volumetric", t.deep, t.underwater, t.refused,
                                t.why.empty() ? std::string() : " (" + t.why + ")", t.nearest < 3.0e38f ? t.nearest : 0.0f,
-                               t.farthest > -3.0e38f ? t.farthest : 0.0f, here, t.history, styles::Current());
+                               t.farthest > -3.0e38f ? t.farthest : 0.0f, here, t.history, t.farLeast < 3.0e38f ? t.farLeast : 0.0f, t.farMost,
+                               styles::Current());
             if (t.sourceFrames)
                 wxl::Log::Info("volumetric fog (native): the last minute: map {}: {} frames with VFOG or liquid fog volumes near the camera, {} "
                                "written; {:.2f} VFOG and {:.2f} liquid fogs a frame (at most {} and {}), {} left out (no room), at most {} rows of "
@@ -259,9 +267,12 @@ namespace wxl_modern_adt::fog::wall
         std::memcpy(v.sunColour, f.sunColour, sizeof v.sunColour);
         v.veil = wallNow ? veil : 0.0f;
         v.debug = g_debug;
-        // The history is kept while the frame is made of the same sources in the same modes.
+        // The slices end at the world's far clip (the player's view distance), followed live.
+        v.farClip = f.farClip;
+        const float farEnd = volumetric::FarOf(f.farClip);
+        // The history is kept while the frame is made of the same sources in the same modes, over the same slices.
         const int key = (wallNow ? g_nativeMode : 0) * 64 + (others ? sources->mode : 0) * 8;
-        const bool history = g_beforeValid && jump < kHistoryJump && g_beforeMode == key;
+        const bool history = g_beforeValid && jump < kHistoryJump && g_beforeMode == key && g_beforeFar == farEnd;
         if (history) {
             std::memcpy(v.beforeCamera, g_beforeCamera, sizeof v.beforeCamera);
             std::memcpy(v.beforeToView, g_beforeToView, sizeof v.beforeToView);
@@ -281,6 +292,7 @@ namespace wxl_modern_adt::fog::wall
         ++g_nativeFrames;
         g_beforeValid = ok;
         g_beforeMode = key;
+        g_beforeFar = farEnd;
         std::memcpy(g_beforeCamera, f.camera, sizeof g_beforeCamera);
         std::memcpy(g_beforeToView, f.toView, sizeof g_beforeToView);
         if (!ok) {
@@ -297,6 +309,16 @@ namespace wxl_modern_adt::fog::wall
             return;
         }
         g_lastRefusal = 0;
+        t.farLeast = std::min(t.farLeast, farEnd), t.farMost = std::max(t.farMost, farEnd);
+        // A new far end (the view distance slider, a map whose far clip differs) told, at most once a second.
+        if (farEnd != g_toldFar && (!g_toldFarMs || now - g_toldFarMs >= 1000)) {
+            wxl::Log::Info("volumetric fog (native): the froxels' far end {:.0f} yards (the world's far clip {:.1f}{}), {} slices from {:.1f} yards",
+                           farEnd, f.farClip,
+                           farEnd == volumetric::kFallbackFar && !(f.farClip > 0.0f) ? ", none sensible: the fallback" : "", grid.z,
+                           volumetric::kNear);
+            g_toldFar = farEnd;
+            g_toldFarMs = now;
+        }
         if (wallNow)
             ++t.written;
         if (others) {
@@ -325,7 +347,7 @@ namespace wxl_modern_adt::fog::wall
                            "over {:.0f} yd, wind ({:.1f}, {:.1f}, {:.1f}) yd/s, light {:.2f}, anisotropy {:.2f} (style {}); written at {} on the "
                            "{}x{} back buffer; every number is a chosen value",
                            g_map, f.gx->ApiVersion(), g_nativeMode == 2 ? "plain and unlit, RetailFogWallNative 2" : "RetailFogWallNative 1",
-                           grid.x, grid.y, grid.z, volumetric::kTilePixels, grid.z, volumetric::kNear, volumetric::kFar, volumetric::kNoiseSize,
+                           grid.x, grid.y, grid.z, volumetric::kTilePixels, grid.z, volumetric::kNear, farEnd, volumetric::kNoiseSize,
                            static_cast<uint32_t>(params.rows[33][2]), static_cast<uint32_t>(params.rows[33][3]), params.count,
                            left ? " (" + std::to_string(left) + " parts left out: no room)" : std::string(), look.density, look.inside,
                            look.fullHeight, look.noise, look.noiseScale, look.wind[0], look.wind[1], look.wind[2], look.light, look.anisotropy,

@@ -60,8 +60,9 @@ namespace wxl_modern_adt::fog::volume
     void ConfigureNative(int mode);
     int NativeMode();
 
-    /// The map's VFOG near `camera` (fogLevel at most the pass's, closer than their far fade's end and the froxels' far end)
-    /// as sources, the nearest first, at most volumetric::kMaxVfogs (the farther of them fading out by their rank's distance,
-    /// as this pass's sixth); `out.vfogs` replaced. Returns how many were near before the cut.
-    uint32_t NativeSources(const float (&camera)[3], const styles::Style& style, volumetric::Sources& out);
+    /// The map's VFOG near `camera` (fogLevel at most the pass's, closer than their far fade's end and the froxels' far end
+    /// `farEnd`, volumetric::FarOf of the frame's far clip) as sources, the nearest first, at most volumetric::kMaxVfogs (the
+    /// farther of them fading out by their rank's distance, as this pass's sixth); `out.vfogs` replaced. Returns how many
+    /// were near before the cut.
+    uint32_t NativeSources(const float (&camera)[3], float farEnd, const styles::Style& style, volumetric::Sources& out);
 }

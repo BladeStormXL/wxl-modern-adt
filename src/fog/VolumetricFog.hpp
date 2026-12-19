@@ -27,13 +27,22 @@ namespace wxl_modern_adt::fog::volumetric
     inline constexpr uint32_t kFixedRows = 43;
     inline constexpr uint32_t kMaxRows = WXL_GX_NATIVE_MAX_PARAM_BYTES / 16;
 
-    /// The froxels: a cell every kTilePixels of the world's viewport, at most kMaxX x kMaxY, kSlices slices from kNear to kFar
-    /// yards (the wall's reach: fog/FogWallShape.hpp Params::reach). Every number is a chosen value.
+    /// The froxels: a cell every kTilePixels of the world's viewport, at most kMaxX x kMaxY, kSlices slices from kNear yards
+    /// to the frame's far clip (FarOf: the player's view distance). Every number is a chosen value.
     inline constexpr uint32_t kTilePixels = 12;
     inline constexpr uint32_t kMaxX = 240, kMaxY = 135;
     inline constexpr uint32_t kSlices = 128;
     inline constexpr float kNear = 0.5f;
-    inline constexpr float kFar = 1200.0f;
+    /// The slices' far end when the frame gives no sensible far clip (not a number, or not above 0): the fixed end the grid
+    /// had before it followed the far clip (the Direct3D 9 wall's reach, fog/FogWallShape.hpp Params::reach).
+    inline constexpr float kFallbackFar = 1200.0f;
+    /// World::ValidateFarClip's floor and ceiling (Wow.exe 12340 0x00780770: 550 / 3 and 4750 / 3 yards): the client draws
+    /// no nearer and no farther, so a far clip outside them is held to them.
+    inline constexpr float kFarFloor = 550.0f / 3.0f, kFarCeiling = 4750.0f / 3.0f;
+
+    /// The slices' far end for the frame's far clip `farClip` (World::s_farClip, yards): held to kFarFloor..kFarCeiling;
+    /// kFallbackFar when it is not a number or not above 0.
+    float FarOf(float farClip);
     /// The noise volume's side (vfog_noise.hlsl SIZE).
     inline constexpr uint32_t kNoiseSize = 64;
 
@@ -89,6 +98,8 @@ namespace wxl_modern_adt::fog::volumetric
         float beforeCamera[3] = {};
         float beforeToView[3][4] = {};
         float history = 0.0f;
+        /// The world's far clip this frame (World::s_farClip), yards: the slices' far end (FarOf; 0: kFallbackFar).
+        float farClip = 0.0f;
     };
 
     /// The parameter block (volumetric.hlsli's rows).

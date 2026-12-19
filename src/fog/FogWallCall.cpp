@@ -95,6 +95,10 @@ namespace wxl_modern_adt::fog
             f.underwater = UnderwaterLiquid() != 0;
             f.held = g_heldThisFrame;
             f.where = where;
+            // The world's far clip (the player's view distance): wxl.scene.fog's viewDistance (World::s_farClip after
+            // RetailViewDistance), else the day and night code's; the froxels end there (volumetric::FarOf).
+            f.farClip = state.viewDistance > 0.0f ? state.viewDistance : state.farClip;
+            const float farEnd = volumetric::FarOf(f.farClip);
             // The other sources: the map's VFOG and liquid fog volumes near the camera, on a world lit by the
             // retail tables, not under a liquid (as their Direct3D 9 passes).
             static volumetric::Sources s_sources;
@@ -110,7 +114,7 @@ namespace wxl_modern_adt::fog
             if (mode && !f.underwater && RetailServed()) {
                 const styles::Style& style = styles::Shown();
                 s_sources.mode = mode;
-                volume::NativeSources(f.camera, style, s_sources);
+                volume::NativeSources(f.camera, farEnd, style, s_sources);
                 NativeLiquids(camera, style, s_sources);
                 s_sources.anisotropy = style.vfogAnisotropy;
                 s_sources.sunStrength = style.vfogLight;

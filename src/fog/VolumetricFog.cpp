@@ -31,6 +31,13 @@ namespace wxl_modern_adt::fog::volumetric
         }
     }
 
+    float FarOf(float farClip)
+    {
+        if (!std::isfinite(farClip) || !(farClip > 0.0f))
+            return kFallbackFar;
+        return std::clamp(farClip, kFarFloor, kFarCeiling);
+    }
+
     Grid GridFor(uint32_t width, uint32_t height)
     {
         Grid g;
@@ -55,8 +62,9 @@ namespace wxl_modern_adt::fog::volumetric
         p.rows[19][3] = std::clamp(look.scatter, 0.0f, 2.0f);
         Put(p, 20, v.camera[0], v.camera[1], v.camera[2], v.seconds);
         Put(p, 21, static_cast<float>(grid.x), static_cast<float>(grid.y), static_cast<float>(grid.z), std::clamp(v.jitter, 0.0f, 0.999f));
-        const float ratio = std::log(kFar / kNear);
-        Put(p, 22, kNear, kFar, ratio, 1.0f / ratio);
+        const float farEnd = FarOf(v.farClip);
+        const float ratio = std::log(farEnd / kNear);
+        Put(p, 22, kNear, farEnd, ratio, 1.0f / ratio);
         Put(p, 23, look.inside, look.outside, look.density, look.seaLevel);
         Put(p, 24, look.fullHeight, look.fadeHeight, look.noise, std::max(look.noiseScale, 1.0f));
         Put(p, 25, look.wind[0], look.wind[1], look.wind[2], look.detail);

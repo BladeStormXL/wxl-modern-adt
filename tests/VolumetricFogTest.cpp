@@ -65,7 +65,23 @@ int main()
         const Params p = Make(LookingEast(camera), look, town, grid, left);
         Check(left == 0 && p.count == kFixedRows + 1 && p.Bytes() == (kFixedRows + 1) * 16, "Quillgrave's circle: one row after the fixed ones");
         Check(p.rows[kFixedRows][0] == 3612.8f && p.rows[kFixedRows][2] == 510.8f && p.rows[33][2] == 1.0f && p.rows[33][3] == 0.0f, "the circle and its count");
-        Check(p.rows[21][0] == 160.0f && p.rows[21][2] == 128.0f && p.rows[22][0] == kNear && p.rows[22][1] == kFar, "the grid and the slices");
+        Check(p.rows[21][0] == 160.0f && p.rows[21][2] == 128.0f && p.rows[22][0] == kNear && p.rows[22][1] == kFallbackFar,
+              "the grid and the slices (no far clip: the fallback's end)");
+
+        // The slices end at the frame's far clip (the player's view distance), held to what the client draws.
+        View seen = LookingEast(camera);
+        seen.farClip = 1277.0f;
+        const Params atClip = Make(seen, look, town, grid, left);
+        Check(atClip.rows[22][0] == kNear && atClip.rows[22][1] == 1277.0f && atClip.rows[22][2] == std::log(1277.0f / kNear) &&
+                  atClip.rows[22][3] == 1.0f / std::log(1277.0f / kNear) && atClip.rows[21][2] == 128.0f,
+              "a far clip of 1277 yards: the slices from 0.5 to 1277 yards, still 128 of them");
+        Check(FarOf(kFarCeiling) == kFarCeiling && FarOf(kFarFloor) == kFarFloor && FarOf(800.0f) == 800.0f &&
+                  std::fabs(kFarFloor - 183.33333f) < 1.0e-3f && std::fabs(kFarCeiling - 1583.3333f) < 1.0e-3f,
+              "the far clip as it is between World::ValidateFarClip's floor and ceiling");
+        Check(FarOf(50.0f) == kFarFloor && FarOf(100000.0f) == kFarCeiling, "a far clip outside them held to them");
+        Check(FarOf(0.0f) == kFallbackFar && FarOf(-5.0f) == kFallbackFar && FarOf(std::nanf("")) == kFallbackFar &&
+                  FarOf(INFINITY) == kFallbackFar,
+              "no far clip, a negative one or not a number: the fallback 1200 yards");
         Check(p.rows[23][0] == 150.0f && p.rows[23][2] == 0.06f && p.rows[24][0] == 200.0f && p.rows[28][3] == 0.0f,
               "the wall's band and height; no record: the plain colour");
         Check(p.rows[26][2] == 1.0f, "no record: the sun straight up");
@@ -126,7 +142,7 @@ int main()
         // Along the ray, at the far side of the slices (what the volume holds there), against the march to the same length.
         float worst = 0.0f;
         for (uint32_t s = 60; s < grid.z; s += 2) {
-            const float length = kNear * std::exp((s + 1.0f) / grid.z * std::log(kFar / kNear)) * ray;
+            const float length = kNear * std::exp((s + 1.0f) / grid.z * std::log(p.rows[22][1] / kNear)) * ray;
             const wall::March m = wall::MarchRay(field, d3d9, camera, dir, length, 0.5f);
             const float t = at(s)[3];
             worst = std::max(worst, std::fabs(t - std::exp(-m.depth)));
@@ -234,7 +250,7 @@ int main()
         const std::vector<float> wallOnly = PlainVolume(w, grid);
         const uint32_t i = grid.x / 2, j = grid.y / 2;
         // 180 yards on: past the box (37 to 137 yards ahead), short of the wall's band (258 yards ahead).
-        const uint32_t s180 = static_cast<uint32_t>(std::log(180.0f / kNear) / std::log(kFar / kNear) * grid.z);
+        const uint32_t s180 = static_cast<uint32_t>(std::log(180.0f / kNear) / std::log(p.rows[22][1] / kNear) * grid.z);
         const size_t at = ((static_cast<size_t>(s180) * grid.y + j) * grid.x + i) * 4 + 3;
         std::printf("     the centre column 180 yards on: %.4f of the scene left with the box, %.4f with the wall alone\n", volume[at], wallOnly[at]);
         Check(volume[at] < wallOnly[at] - 0.01f, "the twin's volume takes the sources (the box on the centre column)");

@@ -73,6 +73,7 @@ namespace wxl_modern_adt::fog::wall
         bool underwater = false;
         bool held = false;
         float viewportWidth = 1.0f, viewportHeight = 1.0f;  ///< the world's viewport as shares of the target
+        float farClip = 0.0f;                     ///< the world's far clip (World::s_farClip), yards; 0: none sensible
         const char* where = "";                   ///< for the log: the point of the frame it is written at
     };
 

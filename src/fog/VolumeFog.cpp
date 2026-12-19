@@ -367,7 +367,7 @@ namespace wxl_modern_adt::fog::volume
 
     int NativeMode() { return g_nativeMode; }
 
-    uint32_t NativeSources(const float (&camera)[3], const styles::Style& style, volumetric::Sources& out)
+    uint32_t NativeSources(const float (&camera)[3], float farEnd, const styles::Style& style, volumetric::Sources& out)
     {
         out.vfogs.clear();
         if (!g_on || !g_nativeMode)
@@ -399,7 +399,7 @@ namespace wxl_modern_adt::fog::volume
                 continue;
             const VolumeBox b = BoxOf(v);
             const float distance = DistanceToBox(b, camera);
-            if (distance < std::max(v.radius[0], 1.0f) && distance < volumetric::kFar)
+            if (distance < std::max(v.radius[0], 1.0f) && distance < farEnd)
                 nearby.push_back({distance, &v});
         }
         std::sort(nearby.begin(), nearby.end(), [](const Candidate& a, const Candidate& b) { return a.distance < b.distance; });
