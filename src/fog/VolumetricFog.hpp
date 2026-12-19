@@ -44,7 +44,7 @@ namespace wxl_modern_adt::fog::volumetric
     inline constexpr uint32_t kNoiseSize = 64;
 
     /// The volumes' numbers (WXL_GX_NATIVE_VOLUME of the extension).
-    enum Volume : uint32_t { kNoise = 1, kMediaEven = 2, kMediaOdd = 3, kIntegrated = 4 };
+    enum Volume : uint32_t { kNoise = 1, kMediaEven = 2, kMediaOdd = 3, kIntegrated = 4, kField = 5 };
 
     struct Grid
     {
@@ -105,6 +105,16 @@ namespace wxl_modern_adt::fog::volumetric
         float rows[kMaxRows][4] = {};
         uint32_t count = kFixedRows;  ///< rows filled
         uint32_t Bytes() const { return count * 16u; }
+        /// The processor's twin only: the field vfog_frontier writes, when the frontier is a field (row 33's circles -1).
+        const wall::Field* field = nullptr;
+    };
+
+    /// The frontier as a field (the map's impassable chunks, fog/FogWallChunks.hpp NativeField): written by vfog_frontier into
+    /// volume kField (R32F, side x side, by address) before vfog_inject, which reads it as its input 3.
+    struct FieldFrontier
+    {
+        float x0 = 0.0f, y0 = 0.0f, step = 1.0f;
+        uint32_t side = 0;
     };
 
     // --- The other sources of the froxels densities added to the wall's in vfog_inject ---
@@ -172,13 +182,16 @@ namespace wxl_modern_adt::fog::volumetric
     inline constexpr float kLiquidCell = 33.333332f * 0.125f;
 
     /// The block for a frame; `left` the frontier's parts that did not fit (0: all of them). `sources` (null: none) follow the
-    /// frontier; `sourcesLeft` (when given) counts those that did not fit.
+    /// frontier; `sourcesLeft` (when given) counts those that did not fit. `field` (null: none): the frontier is that field
+    /// (one row) instead of `shape`.
     Params Make(const View& view, const Look& look, const wall::Shape& shape, const Grid& grid, uint32_t& left,
-                const Sources* sources = nullptr, uint32_t* sourcesLeft = nullptr);
+                const Sources* sources = nullptr, uint32_t* sourcesLeft = nullptr, const FieldFrontier* field = nullptr);
 
     /// The passes' names, in their order.
     inline constexpr const char* kPrograms[4] = {"wxl-modern-adt/vfog_noise", "wxl-modern-adt/vfog_inject", "wxl-modern-adt/vfog_integrate",
                                                  "wxl-modern-adt/vfog_apply"};
+    /// The frontier's field from the chunks (shaders/native/vfog_frontier.hlsl), before vfog_inject when the frontier is one.
+    inline constexpr const char* kFrontierProgram = "wxl-modern-adt/vfog_frontier";
 
     /// One of a frame's passes (noise, inject, integrate, apply), as wxl.gxnative takes it: its flags, groups
     /// (a compute pass's rect), inputs (the volumes) and its parameters: the block (`params`) or
@@ -192,9 +205,11 @@ namespace wxl_modern_adt::fog::volumetric
         WXL_GxNativeInput inputs[4] = {};
         uint32_t inputCount = 0;
         bool params = false;
+        bool fieldParams = false;    ///< its parameters are the field's block (vfog_frontier), not `params`
     };
-    /// The passes of a frame. Their count.
-    uint32_t Describe(const Grid& grid, bool odd, Pass (&out)[4]);
+    /// The passes of a frame. Their count. `field` (null: none): vfog_frontier first writes it, vfog_inject reads it.
+    inline constexpr uint32_t kMaxPasses = 5;
+    uint32_t Describe(const Grid& grid, bool odd, Pass (&out)[kMaxPasses], const FieldFrontier* field = nullptr);
 
     // --- The processor's twin of the plain wall (noise 0, light 0, no history, no veil) and of the other sources (their noise
     // strengths 0, no record), for the tests ---

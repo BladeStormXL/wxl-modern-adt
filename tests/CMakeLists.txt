@@ -288,6 +288,12 @@ target_compile_definitions(wxl-modern-adt-fog-styles PRIVATE "WXL_FOG_STYLES_FIL
 
 wxl_add_unit_test(wxl-modern-adt-fog-wall SOURCES FogWallTest.cpp ${PROJECT_SOURCE_DIR}/src/fog/FogWallShape.cpp
                   ${PROJECT_SOURCE_DIR}/src/fog/FogWallFrontier.cpp INCLUDE ${PROJECT_SOURCE_DIR}/src)
+# The fog wall's frontier from impassable chunks: a made-up mask's distances, its field, the native program's block and
+# samples, and the volumetric block with the field as its frontier.
+wxl_add_unit_test(wxl-modern-adt-fog-wall-chunks SOURCES FogWallChunksTest.cpp ${PROJECT_SOURCE_DIR}/src/fog/FogWallChunks.cpp
+                  ${PROJECT_SOURCE_DIR}/src/fog/FogWallShape.cpp ${PROJECT_SOURCE_DIR}/src/fog/VolumetricFog.cpp
+                  ${PROJECT_SOURCE_DIR}/src/fog/VolumetricFogTwin.cpp ${PROJECT_SOURCE_DIR}/src/fog/VolumeFogData.cpp
+                  INCLUDE ${PROJECT_SOURCE_DIR}/src)
 # The volumetric fog: the froxels' grid, the parameter block as the native programs read it, the plain wall's
 # density and integrated volume against the Direct3D 9 wall's.
 wxl_add_unit_test(wxl-modern-adt-volumetric-fog SOURCES VolumetricFogTest.cpp ${PROJECT_SOURCE_DIR}/src/fog/VolumetricFog.cpp

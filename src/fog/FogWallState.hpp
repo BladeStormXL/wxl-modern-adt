@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "fog/FogStyles.hpp"
+#include "fog/FogWallChunks.hpp"
 #include "fog/FogWallShape.hpp"
 
 #include <cstdint>
@@ -18,9 +20,23 @@ namespace wxl_modern_adt::fog::wall::detail
     extern int32_t g_map;
     extern Shape g_shape;
     extern Field g_field;
+    /// Where the frontier made comes from (fog_styles.json's "frontier" at the camera) and, from the chunks, the map's
+    /// impassable chunks loaded when it was made.
+    extern styles::Frontier g_kind;
+    extern ChunkMask g_chunks;
 
     /// The map's frontier made, with the field's texels and the first-draw probe of the Direct3D 9 wall.
     void MakeFrontier(int32_t mapId);
+
+    /// The frontier followed, once a frame: made again for a new map, a new source (fog_styles.json's "frontier" at the
+    /// camera) or, from the chunks, a new set of impassable chunks loaded (the client's tiles looked at every kChunkPollMs).
+    /// True when it was made again.
+    bool FollowFrontier(int32_t mapId);
+    inline constexpr uint64_t kChunkPollMs = 250;
+
+    /// Yards the point (x, y) lies inside the frontier (negative: past it): the field's, or from the chunks searched as far
+    /// as the wall can be seen from (inside + reach).
+    float Inside(float x, float y);
 
     /// g_params.reach set to the world's far clip `farClip` (fog/FarClip.hpp FarOf); a new reach told in the log under `who`,
     /// at most once a second (the last one told once the second has passed). The field needs no new bake (BakeMargin).

@@ -41,7 +41,7 @@ namespace wxl_modern_adt::fog::volumetric
     }
 
     Params Make(const View& v, const Look& look, const wall::Shape& shape, const Grid& grid, uint32_t& left, const Sources* sources,
-                uint32_t* sourcesLeft)
+                uint32_t* sourcesLeft, const FieldFrontier* field)
     {
         Params p;
         if (v.record)
@@ -79,7 +79,14 @@ namespace wxl_modern_adt::fog::volumetric
         // The frontier: its circles, then its polygons, as many as the rows hold.
         uint32_t row = kFixedRows, circles = 0, polygons = 0;
         left = 0;
-        for (const wall::Circle& c : shape.circles) {
+        // Or the field of the chunks: one row, and the circles' count -1 (volumetric.hlsli FrontierDistance).
+        if (field && field->side >= 2) {
+            Put(p, row++, field->x0, field->y0, 1.0f / field->step, static_cast<float>(field->side));
+        }
+        const bool isField = row > kFixedRows;
+        static const wall::Shape kNone;
+        const wall::Shape& parts = isField ? kNone : shape;
+        for (const wall::Circle& c : parts.circles) {
             if (row >= kMaxRows) {
                 ++left;
                 continue;
@@ -87,7 +94,7 @@ namespace wxl_modern_adt::fog::volumetric
             Put(p, row++, c.x, c.y, c.radius, 0.0f);
             ++circles;
         }
-        for (const wall::Polygon& poly : shape.polygons) {
+        for (const wall::Polygon& poly : parts.polygons) {
             const uint32_t n = static_cast<uint32_t>(poly.points.size());
             const uint32_t need = 1 + (n + 1) / 2;
             if (n < 3 || row + need > kMaxRows) {
@@ -102,7 +109,8 @@ namespace wxl_modern_adt::fog::volumetric
             }
             ++polygons;
         }
-        Put(p, 33, std::clamp(v.veil, 0.0f, 1.0f), static_cast<float>(v.debug), static_cast<float>(circles), static_cast<float>(polygons));
+        Put(p, 33, std::clamp(v.veil, 0.0f, 1.0f), static_cast<float>(v.debug), isField ? -1.0f : static_cast<float>(circles),
+            static_cast<float>(polygons));
 
         // The other sources, after the frontier: the nearest VFOG first (as many as fit, at most kMaxVfogs),
         // then the liquid fogs in the rows left.
@@ -150,7 +158,8 @@ namespace wxl_modern_adt::fog::volumetric
         Put(p, 35, s.ambient[0], s.ambient[1], s.ambient[2], std::clamp(s.anisotropy, -0.9f, 0.9f));
         Put(p, 36, s.vfogTiles[0], s.vfogTiles[1], std::clamp(s.vfogNoise, 0.0f, 1.0f), std::max(s.sunStrength, 0.0f));
         // A VFOG gives way to the wall in its band, when both are there.
-        p.rows[17][3] = (mode && vfogs && look.density > 0.0f && circles + polygons > 0) ? 1.0f - std::clamp(s.vfogInWall, 0.0f, 1.0f) : 0.0f;
+        p.rows[17][3] = (mode && vfogs && look.density > 0.0f && (isField || circles + polygons > 0)) ? 1.0f - std::clamp(s.vfogInWall, 0.0f, 1.0f)
+                                                                                                       : 0.0f;
         std::memcpy(p.rows[37], s.liquidLayerA, sizeof s.liquidLayerA);
         std::memcpy(p.rows[38], s.liquidLayerB, sizeof s.liquidLayerB);
         std::memcpy(p.rows[39], s.liquidOffsets, sizeof s.liquidOffsets);
@@ -163,7 +172,7 @@ namespace wxl_modern_adt::fog::volumetric
         return p;
     }
 
-    uint32_t Describe(const Grid& grid, bool odd, Pass (&out)[4])
+    uint32_t Describe(const Grid& grid, bool odd, Pass (&out)[kMaxPasses], const FieldFrontier* field)
     {
         const uint32_t current = odd ? kMediaOdd : kMediaEven, before = odd ? kMediaEven : kMediaOdd;
         const uint32_t half = WXL_GX_NATIVE_VOLUME_RGBA16F;
@@ -179,6 +188,18 @@ namespace wxl_modern_adt::fog::volumetric
             p.inputs[0] = VolumeInput(kNoise, WXL_GX_NATIVE_VOLUME_RGBA8, kNoiseSize, kNoiseSize, kNoiseSize, WXL_GX_NATIVE_SAMPLER_STORAGE);
             p.inputCount = 1;
         }
+        // vfog_frontier: the field of the chunks by address, from its own block (made each frame: it follows the camera).
+        const bool withField = field && field->side >= 2;
+        if (withField) {
+            Pass& p = out[n++];
+            p.name = kFrontierProgram;
+            p.flags = WXL_GX_NATIVE_COMPUTE;
+            p.rect[0] = p.rect[1] = static_cast<int32_t>(Ceil8(field->side));
+            p.rect[2] = 1;
+            p.inputs[0] = VolumeInput(kField, WXL_GX_NATIVE_VOLUME_R32F, field->side, field->side, 1, WXL_GX_NATIVE_SAMPLER_STORAGE);
+            p.inputCount = 1;
+            p.fieldParams = true;
+        }
         // vfog_inject: this frame's media by address, the noise sampled, the frame before's media by address (read filtered:
         // a sampled volume is copied into its image before the pass, which cost more, as measured).
         {
@@ -190,6 +211,10 @@ namespace wxl_modern_adt::fog::volumetric
             p.inputs[1] = VolumeInput(kNoise, WXL_GX_NATIVE_VOLUME_RGBA8, kNoiseSize, kNoiseSize, kNoiseSize, WXL_GX_NATIVE_SAMPLER_LINEAR_WRAP);
             p.inputs[2] = VolumeInput(before, half, grid.x, grid.y, grid.z, WXL_GX_NATIVE_SAMPLER_STORAGE);
             p.inputCount = 3;
+            if (withField) {
+                p.inputs[3] = VolumeInput(kField, WXL_GX_NATIVE_VOLUME_R32F, field->side, field->side, 1, WXL_GX_NATIVE_SAMPLER_STORAGE);
+                p.inputCount = 4;
+            }
             p.params = true;
         }
         // vfog_integrate: the integrated volume and this frame's media, both by address.

@@ -22,6 +22,6 @@
     }
   },
   "rules": [
-    {"map": 2863, "style": "tale"}
+    {"map": 2863, "style": "tale", "frontier": "chunks"}
   ]
 }

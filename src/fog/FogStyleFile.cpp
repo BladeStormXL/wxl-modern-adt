@@ -37,6 +37,8 @@ namespace wxl_modern_adt::fog::styles
         std::string g_current = "retail";
         uint64_t g_lastTold = 0;
         uint32_t g_untold = 0;
+        Frontier g_frontier = Frontier::File;
+        int g_frontierRule = -2;   // -2: none chosen yet
 
         std::string FilePath()
         {
@@ -165,6 +167,13 @@ namespace wxl_modern_adt::fog::styles
         where.x = cameraX;
         where.y = cameraY;
         const Choice choice = Choose(g_set, where);
+        if (choice.frontier != g_frontier || choice.frontierRule != g_frontierRule) {
+            wxl::Log::Info("fog styles: at map {} zone {} area {}: the fog wall's frontier \"{}\" ({})", mapId, where.zone, where.area,
+                           FrontierName(choice.frontier),
+                           choice.frontierRule >= 0 ? "by rule " + std::to_string(choice.frontierRule) : std::string("no rule gives one: the boundary file"));
+            g_frontier = choice.frontier;
+            g_frontierRule = choice.frontierRule;
+        }
         const uint64_t key = choice.key ^ (static_cast<uint64_t>(g_generation) << 40);
         if (key != g_key) {
             const bool first = g_key == ~0ull;
@@ -191,6 +200,8 @@ namespace wxl_modern_adt::fog::styles
     std::string Current() { return g_current; }
 
     const Style& Shown() { return g_shown; }
+
+    Frontier CurrentFrontier() { return g_frontier; }
 
     uint32_t Generation() { return g_generation; }
 }

@@ -62,6 +62,15 @@ namespace wxl_modern_adt::fog::volumetric
             return shape;
         }
 
+        /// The frontier's signed distance as the program reads it (volumetric.hlsli FrontierDistance): the field of the chunks
+        /// (row 33's circles -1: the twin's own copy of what vfog_frontier writes, far inside without one), else the shapes.
+        float FrontierOf(const Params& params, float x, float y)
+        {
+            if (params.rows[33][2] < -0.5f)
+                return params.field ? params.field->At(x, y) : 1.0e30f;
+            return wall::SignedDistance(ShapeOf(params), x, y);
+        }
+
         float SliceDepth(float s, const Params& p) { return p.rows[22][0] * std::exp(s / p.rows[21][2] * p.rows[22][2]); }
         float SliceOf(float z, const Params& p) { return std::log(std::max(z, 1.0e-4f) / p.rows[22][0]) * p.rows[22][3] * p.rows[21][2]; }
     }
@@ -73,8 +82,7 @@ namespace wxl_modern_adt::fog::volumetric
         if (p[2] < band[3])
             return 0.0f;
         // The frontier as the program reads it (circles, then polygons; the union the deepest part).
-        const wall::Shape shape = ShapeOf(params);
-        const float s = wall::SignedDistance(shape, p[0], p[1]);
+        const float s = FrontierOf(params, p[0], p[1]);
         if (s > band[0])
             return 0.0f;
         const float o = Smoothstep(band[0], -band[1], s);
@@ -88,10 +96,9 @@ namespace wxl_modern_adt::fog::volumetric
         const float* band = params.rows[23];
         if (!(band[2] > 0.0f) || p[2] < band[3])
             return 0.0f;
-        if (!(params.rows[33][2] > 0.0f) && !(params.rows[33][3] > 0.0f))
+        if (params.rows[33][2] == 0.0f && !(params.rows[33][3] > 0.0f))
             return 0.0f;
-        const wall::Shape shape = ShapeOf(params);
-        const float s = wall::SignedDistance(shape, p[0], p[1]);
+        const float s = FrontierOf(params, p[0], p[1]);
         return s > band[0] ? 0.0f : Smoothstep(band[0], band[0] - 50.0f, s);
     }
 

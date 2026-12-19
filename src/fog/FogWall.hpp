@@ -4,9 +4,15 @@
 // before the scene's colour grading). The frontier is a shape (circles, polygons: fog/FogWallShape.hpp) given per map; the server
 // sends the player back when he crosses it. Ours, not retail's: every number is a chosen value (not taken from the client's data).
 //
-// The frontier's source: the server's boundary file (map_boundary.json, fog/FogWallFrontier.hpp), copied beside this DLL as
-// the server's tool writes it, read again at each new map; a map it does not name has no wall. The server sends the player
-// back past a shape's radius plus its margin: the wall is whole on the radius (FogWallShape.hpp Params::outside 0).
+// The frontier's source, chosen at the camera by fog_styles.json's "frontier" (fog/FogStyles.hpp; FogWallState.hpp
+// FollowFrontier):
+//   - "file" (the default): the server's boundary file (map_boundary.json, fog/FogWallFrontier.hpp), copied beside this DLL
+//     as the server's tool writes it, read again at each new map; a map it does not name has no wall. The server sends the
+//     player back past a shape's radius plus its margin: the wall is whole on the radius (FogWallShape.hpp Params::outside 0);
+//   - "chunks": the map's impassable chunks (the MCNK flag 0x2 the client walls, fog/FogWallChunks.hpp), read from the tiles
+//     loaded and followed as they stream in; the Direct3D 9 wall bakes their field, the native wall has vfog_frontier write
+//     it around the camera each frame;
+//   - "none": no wall.
 
 #pragma once
 

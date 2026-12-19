@@ -4,13 +4,16 @@
 
 #include "fog/FogWall.hpp"
 
+#include "client/Types.hpp"
 #include "draw/ProgramLibrary.hpp"
+#include "fog/FogStyleFile.hpp"
 #include "fog/FogWallDevice.hpp"
 #include "fog/FogWallFrontier.hpp"
 #include "fog/FogWallShape.hpp"
 #include "fog/FogWallState.hpp"
 
 #include "wxl/Log.hpp"
+#include "wxl/offsets/CMap.hpp"
 
 #include <windows.h>
 
@@ -53,6 +56,8 @@ namespace wxl_modern_adt::fog::wall
         int32_t g_map = -1;
         Shape g_shape;
         Field g_field;
+        styles::Frontier g_kind = styles::Frontier::File;
+        ChunkMask g_chunks;
     }
 
     using namespace detail;
@@ -135,16 +140,98 @@ namespace wxl_modern_adt::fog::wall
             }
             return {};
         }
+
+        /// The impassable chunks of the tiles loaded: CMap::m_areaTable (64 x 64 CMapArea*, 0x00CE48D0), an area read once
+        /// its file is (no async object, as CMap::GetChunkFacets 0x007A5A60 asks), each chunk's MAPOBJ_FLAG_IMPASSABLE (64,
+        /// CMapBaseObj +0x0C) that CMapChunk::Create (0x007C64B0) sets from the MCNK flag 0x2, its cell from m_cOffset.
+        ChunkMask ReadChunks()
+        {
+            constexpr uint32_t kImpassable = 64;
+            ChunkMask mask;
+            const auto* table = reinterpret_cast<client::CMapArea* const*>(::wxl::offsets::CMap::m_areaTable);
+            for (uint32_t i = 0; i < 64u * 64u; ++i) {
+                const client::CMapArea* area = table[i];
+                if (!area || area->m_asyncObject)
+                    continue;
+                for (const client::CMapChunk* chunk : area->m_mapChunks) {
+                    if (!chunk)
+                        continue;
+                    const uint32_t flags = *reinterpret_cast<const uint32_t*>(reinterpret_cast<const uint8_t*>(chunk) + 0x0C);
+                    if (flags & kImpassable)
+                        mask.Set(CellU(chunk->m_cOffset.y), CellV(chunk->m_cOffset.x));
+                }
+            }
+            return mask;
+        }
+
+        uint64_t g_chunksPolled = 0;
+        double Milliseconds()
+        {
+            LARGE_INTEGER c, f;
+            QueryPerformanceCounter(&c);
+            QueryPerformanceFrequency(&f);
+            return static_cast<double>(c.QuadPart) * 1000.0 / static_cast<double>(f.QuadPart);
+        }
     }
 
     namespace detail
     {
+        bool FollowFrontier(int32_t mapId)
+        {
+            const styles::Frontier kind = styles::CurrentFrontier();
+            const uint64_t now = GetTickCount64();
+            if (mapId != g_map || kind != g_kind) {
+                g_kind = kind;
+                if (kind == styles::Frontier::Chunks) {
+                    g_chunks = ReadChunks();
+                    g_chunksPolled = now;
+                }
+                MakeFrontier(mapId);
+                return true;
+            }
+            if (kind != styles::Frontier::Chunks || now - g_chunksPolled < kChunkPollMs)
+                return false;
+            g_chunksPolled = now;
+            ChunkMask chunks = ReadChunks();
+            if (chunks == g_chunks)
+                return false;
+            g_chunks = std::move(chunks);
+            MakeFrontier(mapId);
+            return true;
+        }
+
+        float Inside(float x, float y)
+        {
+            if (g_kind != styles::Frontier::Chunks)
+                return g_field.At(x, y);
+            // As far as the wall can be seen from: the field's own search ends at the band.
+            const int32_t cells = static_cast<int32_t>(std::ceil((g_params.inside + g_params.reach) / kChunkYards)) + 1;
+            return ChunkDistance(g_chunks, x, y, cells);
+        }
+
         void MakeFrontier(int32_t mapId)
         {
             g_map = mapId;
-            g_shape = ShapeOf(mapId, g_source);
             // Baked for the farthest reach the client allows (BakeMargin): the reach follows the far clip without a new bake.
-            g_field = Bake(g_shape, BakeMargin(g_params), 8.0f, 1024);
+            if (g_kind == styles::Frontier::Chunks) {
+                g_shape = {};
+                const double start = Milliseconds();
+                g_field = BakeChunks(g_chunks, BakeMargin(g_params), 8.0f, 1024, SearchCells(g_params));
+                char line[240];
+                std::snprintf(line, sizeof line,
+                              "the map's impassable chunks (fog_styles.json \"frontier\": \"chunks\"): %u loaded, cells u %d..%d v %d..%d, searched "
+                              "%d chunks out, baked in %.1f ms",
+                              g_chunks.count, g_chunks.box[0], g_chunks.box[2], g_chunks.box[1], g_chunks.box[3], SearchCells(g_params),
+                              Milliseconds() - start);
+                g_source = line;
+            } else if (g_kind == styles::Frontier::None) {
+                g_shape = {};
+                g_field = {};
+                g_source = "none (fog_styles.json \"frontier\": \"none\")";
+            } else {
+                g_shape = ShapeOf(mapId, g_source);
+                g_field = Bake(g_shape, BakeMargin(g_params), 8.0f, 1024);
+            }
             g_texels.resize(g_field.values.size());
             for (size_t i = 0; i < g_texels.size(); ++i)
                 g_texels[i] = Encode(g_field.values[i]);
@@ -239,7 +326,7 @@ namespace wxl_modern_adt::fog::wall
                 return;
             const Tally& t = g_tally;
             if (t.frames && !g_field.Empty()) {
-                const float here = g_field.At(camera[0], camera[1]);
+                const float here = Inside(camera[0], camera[1]);
                 wxl::Log::Info("fog wall: the last minute: map {}: {} frames, {} drawn, {} with the camera too deep inside to see it (more than {:.0f} "
                                "yards), {} under a liquid, {} failed ({}); the camera {:.0f} to {:.0f} yards inside the frontier (negative: past "
                                "it); the pass's processor time {:.3f} ms a frame drawn on average (at most {:.3f}); its GPU time {:.3f} ms on "
@@ -282,14 +369,13 @@ namespace wxl_modern_adt::fog::wall
             return;
         // The march reaches the world's far clip (the player's view distance), followed live.
         FollowFarClip(f.farClip, "fog wall");
-        if (f.mapId != g_map)
-            MakeFrontier(f.mapId);
+        FollowFrontier(f.mapId);
         if (g_field.Empty())
             return;
         Tally& t = g_tally;
         ++t.frames;
         t.held += f.held ? 1u : 0u;
-        const float here = g_field.At(f.camera[0], f.camera[1]);
+        const float here = Inside(f.camera[0], f.camera[1]);
         t.nearest = std::min(t.nearest, here);
         t.farthest = std::max(t.farthest, here);
         // A jump of the camera out of the wall's thick part (a quarter of its band inside the frontier, or past it): the veil.

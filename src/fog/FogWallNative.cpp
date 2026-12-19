@@ -54,6 +54,8 @@ namespace wxl_modern_adt::fog::wall
             float farLeast = 3.4e38f, farMost = 0.0f;
             /// The other sources: frames that had some, written, their sums and most, left out, most rows.
             uint32_t sourceFrames = 0, sourceWritten = 0, vfogSum = 0, liquidSum = 0, vfogMost = 0, liquidMost = 0, sourcesLeft = 0, rowsMost = 0;
+            /// The frontier's field from the chunks: the most words of vfog_frontier's block (0: not from the chunks).
+            uint32_t fieldWordsMost = 0;
             uint64_t since = 0;
             std::string why;
         };
@@ -70,11 +72,12 @@ namespace wxl_modern_adt::fog::wall
 
         /// The volumetric fog's passes written now through `gx` (fog/VolumetricFog.hpp Describe): each one's result in `results` and the first refusal's reason in
         /// `why`; a pass not written leaves the ones after it out (they read what it writes). True when all were written.
-        bool WritePasses(const wxl::GxNative& gx, const volumetric::Params& params, const volumetric::Grid& grid, bool odd, uint32_t (&results)[4],
-                         std::string& why)
+        bool WritePasses(const wxl::GxNative& gx, const volumetric::Params& params, const volumetric::Grid& grid, bool odd,
+                         uint32_t (&results)[volumetric::kMaxPasses], std::string& why, const volumetric::FieldFrontier* field = nullptr,
+                         const std::vector<uint32_t>* fieldBlock = nullptr)
         {
-            volumetric::Pass passes[4];
-            const uint32_t count = volumetric::Describe(grid, odd, passes);
+            volumetric::Pass passes[volumetric::kMaxPasses];
+            const uint32_t count = volumetric::Describe(grid, odd, passes, field);
             for (uint32_t& r : results)
                 r = WXL_GX_NATIVE_INVALID;
             why.clear();
@@ -82,6 +85,10 @@ namespace wxl_modern_adt::fog::wall
             for (uint32_t i = 0; i < count; ++i) {
                 const void* bytes = passes[i].params ? static_cast<const void*>(params.rows) : nullptr;
                 uint32_t size = passes[i].params ? params.Bytes() : 0u;
+                if (passes[i].fieldParams) {
+                    bytes = fieldBlock ? fieldBlock->data() : nullptr;
+                    size = fieldBlock ? static_cast<uint32_t>(fieldBlock->size() * sizeof(uint32_t)) : 0u;
+                }
                 WXL_GxNativeInput inputs[4];
                 std::memcpy(inputs, passes[i].inputs, sizeof inputs);
                 uint32_t inputCount = passes[i].inputCount;
@@ -150,6 +157,10 @@ namespace wxl_modern_adt::fog::wall
                                t.why.empty() ? std::string() : " (" + t.why + ")", t.nearest < 3.0e38f ? t.nearest : 0.0f,
                                t.farthest > -3.0e38f ? t.farthest : 0.0f, here, t.history, t.farLeast < 3.0e38f ? t.farLeast : 0.0f, t.farMost,
                                styles::Current());
+            if (t.frames && t.fieldWordsMost)
+                wxl::Log::Info("fog wall (native): the last minute: map {}: the frontier from {} impassable chunks loaded, its field of {} x {} "
+                               "samples around the camera written by vfog_frontier each frame drawn, its block at most {} bytes (of {})",
+                               g_map, g_chunks.count, kNativeFieldSide, kNativeFieldSide, t.fieldWordsMost * 4u, WXL_GX_NATIVE_MAX_PARAM_BYTES);
             if (t.sourceFrames)
                 wxl::Log::Info("volumetric fog (native): the last minute: map {}: {} frames with VFOG or liquid fog volumes near the camera, {} "
                                "written; {:.2f} VFOG and {:.2f} liquid fogs a frame (at most {} and {}), {} left out (no room), at most {} rows of "
@@ -182,10 +193,8 @@ namespace wxl_modern_adt::fog::wall
         // The other sources: the map's VFOG and liquid fog volumes near the camera, whatever the wall does.
         const bool others = sources && sources->mode > 0 && sources->Count() > 0;
         const bool wallOn = g_on && g_nativeMode;
-        if (wallOn && f.mapId != g_map) {
-            MakeFrontier(f.mapId);
+        if (wallOn && FollowFrontier(f.mapId))
             g_beforeValid = false;
-        }
         const bool frontier = wallOn && !g_field.Empty();
         NativeTally& t = g_nativeTally;
         const uint64_t now = GetTickCount64();
@@ -197,7 +206,7 @@ namespace wxl_modern_adt::fog::wall
         bool wallNow = false;
         if (frontier) {
             ++t.frames;
-            here = g_field.At(f.camera[0], f.camera[1]);
+            here = Inside(f.camera[0], f.camera[1]);
             t.nearest = std::min(t.nearest, here);
             t.farthest = std::max(t.farthest, here);
             // The veil after a jump out of the wall's thick part, as the Direct3D 9 wall.
@@ -286,11 +295,23 @@ namespace wxl_modern_adt::fog::wall
         const volumetric::Grid grid = volumetric::GridFor(vw, vh);
         uint32_t left = 0, sourcesLeft = 0;
         static const Shape kNoFrontier;
-        const volumetric::Params params =
-            volumetric::Make(v, look, wallNow ? g_shape : kNoFrontier, grid, left, others ? sources : nullptr, &sourcesLeft);
-        uint32_t results[4];
+        // From the chunks: the field around the camera, written by vfog_frontier from the mask of the chunks near it each frame
+        // (it follows the camera; its parameters are under 4 KiB: FogWallChunks.hpp kMaxSearchCells).
+        const bool chunks = wallNow && g_kind == styles::Frontier::Chunks;
+        volumetric::FieldFrontier field;
+        std::vector<uint32_t> fieldBlock;
+        if (chunks) {
+            const NativeField nf = NativeFieldAt(g_chunks, f.camera[0], f.camera[1], farEnd, SearchCells(g_params));
+            field.x0 = nf.x0, field.y0 = nf.y0, field.step = nf.step, field.side = kNativeFieldSide;
+            fieldBlock = nf.Block();
+            t.fieldWordsMost = std::max(t.fieldWordsMost, static_cast<uint32_t>(fieldBlock.size()));
+        }
+        const volumetric::Params params = volumetric::Make(v, look, wallNow ? g_shape : kNoFrontier, grid, left, others ? sources : nullptr,
+                                                           &sourcesLeft, chunks ? &field : nullptr);
+        uint32_t results[volumetric::kMaxPasses];
         std::string why;
-        const bool ok = WritePasses(*f.gx, params, grid, (g_nativeFrames & 1u) != 0, results, why);
+        const bool ok = WritePasses(*f.gx, params, grid, (g_nativeFrames & 1u) != 0, results, why, chunks ? &field : nullptr,
+                                    chunks ? &fieldBlock : nullptr);
         ++g_nativeFrames;
         g_beforeValid = ok;
         g_beforeMode = key;
@@ -344,13 +365,16 @@ namespace wxl_modern_adt::fog::wall
         if (!g_nativeTold && wallNow) {
             g_nativeTold = true;
             wxl::Log::Info("fog wall (native): map {}: the wall as the volumetric fog of wxl.gxnative v{} ({}): froxels {} x {} x {} ({} pixels a "
-                           "cell, {} slices from {:.1f} to {:.0f} yards), the noise {}^3; {} circles and {} polygons of the frontier in {} rows of "
+                           "cell, {} slices from {:.1f} to {:.0f} yards), the noise {}^3; the frontier {} in {} rows of "
                            "parameters{}; density {:.4f} a yard, from {:.0f} yards inside, whole up to {:.0f} yards above the sea, noise {:.2f} "
                            "over {:.0f} yd, wind ({:.1f}, {:.1f}, {:.1f}) yd/s, light {:.2f}, anisotropy {:.2f} (style {}); written at {} on the "
                            "{}x{} back buffer; every number is a chosen value",
                            g_map, f.gx->ApiVersion(), g_nativeMode == 2 ? "plain and unlit, RetailFogWallNative 2" : "RetailFogWallNative 1",
                            grid.x, grid.y, grid.z, volumetric::kTilePixels, grid.z, volumetric::kNear, farEnd, volumetric::kNoiseSize,
-                           static_cast<uint32_t>(params.rows[33][2]), static_cast<uint32_t>(params.rows[33][3]), params.count,
+                           chunks ? "the field of the impassable chunks (vfog_frontier, " + std::to_string(kNativeFieldSide) + " samples a side)"
+                                  : std::to_string(static_cast<uint32_t>(params.rows[33][2])) + " circles and " +
+                                        std::to_string(static_cast<uint32_t>(params.rows[33][3])) + " polygons",
+                           params.count,
                            left ? " (" + std::to_string(left) + " parts left out: no room)" : std::string(), look.density, look.inside,
                            look.fullHeight, look.noise, look.noiseScale, look.wind[0], look.wind[1], look.wind[2], look.light, look.anisotropy,
                            styles::Current(), f.where, f.width, f.height);
