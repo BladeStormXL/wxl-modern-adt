@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include "fog/FarClip.hpp"
+
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -72,11 +74,17 @@ namespace wxl_modern_adt::fog::wall
         float inside = 150.0f;      ///< yards inside the frontier where the fog starts
         float outside = 0.0f;       ///< yards past it where it is whole (0: on it)
         float density = 0.06f;      ///< its whole density, per yard (exp(-0.06 x 50): 5 % left 50 yards into it)
-        float reach = 1200.0f;      ///< yards marched along a ray at most (the sky's rays: this far)
+        /// Yards marched along a ray at most (the sky's rays: this far): the world's far clip, the player's view distance
+        /// (fog/FarClip.hpp FarOf, set each frame); kFallbackFar until a frame gives one.
+        float reach = kFallbackFar;
         float seaLevel = 0.0f;      ///< heights are measured from here; a ray going down stops on it
         float fullHeight = 200.0f;  ///< whole up to this height above the sea level
         float fadeHeight = 300.0f;  ///< then gone over this many yards more
     };
+
+    /// The margin the field is baked with around the shape: the band's inside, the farthest reach the client allows
+    /// (kFarCeiling: the view distance slider at its end, so a move of the slider never bakes it again) and 64 yards more.
+    inline float BakeMargin(const Params& p) { return p.inside + kFarCeiling + 64.0f; }
 
     /// The march's least step: the band (inside + outside) over 8, at least a yard.
     float LeastStep(const Params& p);

@@ -43,6 +43,7 @@ namespace wxl_modern_adt::fog::wall
         int32_t mapId = -1;
         bool underwater = false;
         bool held = false;                        ///< the height fog held the last light state this frame
+        float farClip = 0.0f;                     ///< the world's far clip (World::s_farClip), yards; 0: none sensible
     };
 
     /// The world is drawn: the wall over it when the map has a frontier and the camera is near enough to see it.

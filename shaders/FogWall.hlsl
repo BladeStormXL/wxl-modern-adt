@@ -111,9 +111,9 @@ float4 main(float2 vpos : VPOS) : COLOR0
         }
         t += step;
     }
-    // The probe's numbers (debug 2): the scene's view depth / 1000, the ray's end / 1200, the wall's opacity.
+    // The probe's numbers (debug 2): the scene's view depth / 1000, the ray's end / the reach (Band.w), the wall's opacity.
     if (Jitter.y > 1.5)
-        return float4(d < 0.99999 ? saturate(DepthRange.z / (d - DepthRange.w) / 1000.0) : 1.0, saturate(end / 1200.0), 1.0 - exp(-depth), 1.0);
+        return float4(d < 0.99999 ? saturate(DepthRange.z / (d - DepthRange.w) / 1000.0) : 1.0, saturate(end / max(Band.w, 1.0)), 1.0 - exp(-depth), 1.0);
     clip(max(depth, Veil.x) - 1.0e-3);
     float middle = weight > 0.0 ? weighted / weight : end;
     float3 colour = Plain.rgb;

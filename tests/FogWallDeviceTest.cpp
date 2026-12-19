@@ -146,7 +146,7 @@ int main()
     wall::Shape shape;
     shape.circles.push_back({0.0f, 0.0f, 500.0f});
     const wall::Params p;
-    const wall::Field field = wall::Bake(shape, p.inside + p.reach + 64.0f, 8.0f, 1024);
+    const wall::Field field = wall::Bake(shape, wall::BakeMargin(p), 8.0f, 1024);
     std::vector<uint16_t> texels(field.values.size());
     for (size_t i = 0; i < texels.size(); ++i)
         texels[i] = wall::Encode(field.values[i]);
@@ -206,7 +206,7 @@ int main()
     dev->BeginScene();
     const bool marched = gpu.ProbeMarch(dev, depth, pass, nx, sy, numbers);
     dev->EndScene();
-    std::printf("     march probe: view depth %.1f yd, end %.1f yd, opacity %.3f\n", numbers[0] * 1000.0f, numbers[1] * 1200.0f, numbers[2]);
+    std::printf("     march probe: view depth %.1f yd, end %.1f yd, opacity %.3f\n", numbers[0] * 1000.0f, numbers[1] * p.reach, numbers[2]);
     Check(marched && std::fabs(numbers[0] * 1000.0f - z) < 4.5f && std::fabs(numbers[2] - wantNear) < 0.02f,
           "the march probe gives the pixel's scene depth and the wall's opacity");
 

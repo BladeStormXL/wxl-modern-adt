@@ -37,7 +37,7 @@ namespace wxl_modern_adt::fog::device
         bool Probe(IDirect3DDevice9* device, UINT x, UINT y, float (&rgb)[3], bool& backBuffer);
 
         /// The pass's march for the screen pixel (x, y) drawn into the 1x1 target (debug view 2) and read back: its scene's
-        /// view depth / 1000 yards (1: the sky), its ray's end / 1200 yards, the wall's opacity. After a Probe (which makes
+        /// view depth / 1000 yards (1: the sky), its ray's end / the reach (row 23.w), the wall's opacity. After a Probe (which makes
         /// the 1x1 target).
         bool ProbeMarch(IDirect3DDevice9* device, IDirect3DBaseTexture9* depth, const WallPass& pass, UINT x, UINT y, float (&rgb)[3]);
 

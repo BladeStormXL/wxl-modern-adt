@@ -177,6 +177,8 @@ namespace wxl_modern_adt::fog::wall
     {
         if (!f.gx || f.mapId < 0)
             return;
+        // The wall is seen from as far as the world's far clip (Reaches), as the froxels end there.
+        FollowFarClip(f.farClip, "fog wall (native)");
         // The other sources: the map's VFOG and liquid fog volumes near the camera, whatever the wall does.
         const bool others = sources && sources->mode > 0 && sources->Count() > 0;
         const bool wallOn = g_on && g_nativeMode;

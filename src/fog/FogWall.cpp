@@ -143,7 +143,8 @@ namespace wxl_modern_adt::fog::wall
         {
             g_map = mapId;
             g_shape = ShapeOf(mapId, g_source);
-            g_field = Bake(g_shape, g_params.inside + g_params.reach + 64.0f, 8.0f, 1024);
+            // Baked for the farthest reach the client allows (BakeMargin): the reach follows the far clip without a new bake.
+            g_field = Bake(g_shape, BakeMargin(g_params), 8.0f, 1024);
             g_texels.resize(g_field.values.size());
             for (size_t i = 0; i < g_texels.size(); ++i)
                 g_texels[i] = Encode(g_field.values[i]);
@@ -159,11 +160,30 @@ namespace wxl_modern_adt::fog::wall
             }
             wxl::Log::Info("fog wall: map {}: frontier {}; {} circles, {} polygons; field {} x {} samples of {:.1f} yards from ({:.0f}, {:.0f}); the "
                            "fog from {:.0f} yards inside to whole {:.0f} yards past it, {:.3f} a yard, whole up to {:.0f} yards above the sea's "
-                           "level {:.0f} and gone {:.0f} higher, marched {:.0f} yards at most in {} steps; drawn after the world (the water and the "
-                           "transparent things fogged as the scene behind them); every number is a chosen value",
+                           "level {:.0f} and gone {:.0f} higher, marched {:.0f} yards at most (the world's far clip, followed live; the field "
+                           "covers {:.0f}) in {} steps; drawn after the world (the water and the transparent things fogged as the scene behind "
+                           "them); every number is a chosen value",
                            mapId, g_source, g_shape.circles.size(), g_shape.polygons.size(), g_field.width, g_field.height, g_field.step,
                            g_field.x0, g_field.y0, g_params.inside, g_params.outside, g_params.density, g_params.fullHeight,
-                           g_params.seaLevel, g_params.fadeHeight, g_params.reach, kMaxSteps);
+                           g_params.seaLevel, g_params.fadeHeight, g_params.reach, kFarCeiling, kMaxSteps);
+        }
+
+        void FollowFarClip(float farClip, const char* who)
+        {
+            static float s_told = 0.0f;
+            static uint64_t s_toldMs = 0;
+            g_params.reach = FarOf(farClip);
+            if (g_params.reach == s_told)
+                return;
+            const uint64_t now = GetTickCount64();
+            if (s_toldMs && now - s_toldMs < 1000)
+                return;
+            wxl::Log::Info("{}: the march reaches {:.0f} yards (the world's far clip {:.1f}{}); the camera sees the wall from {:.0f} yards inside the "
+                           "frontier",
+                           who, g_params.reach, farClip, !std::isfinite(farClip) || !(farClip > 0.0f) ? ", none sensible: the fallback" : "",
+                           g_params.inside + g_params.reach);
+            s_told = g_params.reach;
+            s_toldMs = now;
         }
     }
 
@@ -260,6 +280,8 @@ namespace wxl_modern_adt::fog::wall
     {
         if (!draw::programs::Ready(draw::programs::Feature::FogWall) || !g_on || !f.device || !f.depth || f.mapId < 0)
             return;
+        // The march reaches the world's far clip (the player's view distance), followed live.
+        FollowFarClip(f.farClip, "fog wall");
         if (f.mapId != g_map)
             MakeFrontier(f.mapId);
         if (g_field.Empty())
@@ -345,7 +367,7 @@ namespace wxl_modern_adt::fog::wall
                                "the wall's opacity {:.3f} (8 bits each); the rows to world it marched with ({:.3f} {:.3f} {:.3f}) ({:.3f} {:.3f} {:.3f}) "
                                "({:.3f} {:.3f} {:.3f}); the camera ({:.1f}, {:.1f}, {:.1f})",
                                px, py, numbers[0] >= 0.999f ? std::string("the sky (or 1000 and more)") : std::to_string(static_cast<int>(numbers[0] * 1000.0f)),
-                               numbers[1] * 1200.0f, numbers[2], f.toWorld[0][0], f.toWorld[0][1], f.toWorld[0][2], f.toWorld[1][0],
+                               numbers[1] * g_params.reach, numbers[2], f.toWorld[0][0], f.toWorld[0][1], f.toWorld[0][2], f.toWorld[1][0],
                                f.toWorld[1][1], f.toWorld[1][2], f.toWorld[2][0], f.toWorld[2][1], f.toWorld[2][2], f.camera[0], f.camera[1], f.camera[2]);
             wxl::Log::Info("fog wall: probe of the bound target's pixel ({}, {}) of {}x{} ({}the swap chain's back buffer): before the pass {} "
                            "({:.3f} {:.3f} {:.3f}), after it {} ({:.3f} {:.3f} {:.3f}); drawn {}; the camera {:.0f} yards inside; colour {} ({:.3f} "

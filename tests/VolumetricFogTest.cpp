@@ -134,7 +134,7 @@ int main()
             falling = falling && at(s)[3] <= at(s - 1)[3] + 1.0e-6f;
         Check(falling, "the share of the scene left never rises along a column");
         wall::Params d3d9;
-        wall::Field field = wall::Bake(town, d3d9.inside + d3d9.reach + 64.0f, 8.0f, 1024);
+        wall::Field field = wall::Bake(town, wall::BakeMargin(d3d9), 8.0f, 1024);
         const float dir[3] = {1.0f, 0.0f, 0.0f};
         // The centre column's ray, the length of the volume (its last slice's far side along it).
         const float ray = std::sqrt(1.0f + std::pow((((i + 0.5f) / grid.x) * 2.0f - 1.0f) / p.rows[15][0], 2.0f) +

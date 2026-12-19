@@ -31,13 +31,6 @@ namespace wxl_modern_adt::fog::volumetric
         }
     }
 
-    float FarOf(float farClip)
-    {
-        if (!std::isfinite(farClip) || !(farClip > 0.0f))
-            return kFallbackFar;
-        return std::clamp(farClip, kFarFloor, kFarCeiling);
-    }
-
     Grid GridFor(uint32_t width, uint32_t height)
     {
         Grid g;
