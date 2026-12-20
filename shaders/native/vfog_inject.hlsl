@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The volumetric fog's froxels (shaders/native/volumetric.hlsli): each froxel's density and the light it scatters toward
-// the eye, at a point moved along its slice by the frame's jitter, blended with the frame before's (the same point in the
+// the eye, at a point moved along its slice by the frame's jitter, blended with the frame before's (its cell's centre in the
 // frame before's froxels) so that the jitter averages over the frames.
 //
 // Sources: the frontier's wall (fog/FogWallShape.hpp, the Direct3D 9 wall's density: a smoothstep of the signed distance
@@ -181,14 +181,18 @@ void CsMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane 
     if (src.w > 0.5 && src.x + src.y > 0.5 && clip > 0.0) {
         media += clip * SourceMedia(rel, normalize(rel), z, 1.0 / length(ray), noise, plain.w > 0.5, wallBand);
     }
-    // The frame before's media at the same point, when it has some (the history's weight above 0, its volume not new).
+    // The frame before's media of the same cell, when it has some (the history's weight above 0, its volume not new). A
+    // froxel's media stands for its whole cell (vfog_integrate takes it so), each frame's sample at another point of its
+    // slice: the history is read at the cell's centre (slice coordinate k + 0.5), so that the frames' samples average over
+    // the slice. Read at the jittered point's far side (k + jitter - 1) as before, the history slid toward the far end by
+    // a jitter-dependent share of a slice every frame: the fog drifted off the surfaces it reached and shimmered on them
+    // (VolumetricFogTwin.cpp BlendHistory, the still camera of VolumetricFogTest).
     if (before.w > 0.0 && (g_push.fresh & 4u) == 0 && g_push.buffers[2] != 0) {
-        const float3 old = p - before.xyz;
+        const float3 old = camera.xyz + rayWorld * SliceDepth(float(id.z) + 0.5, slices, grid.z) - before.xyz;
         const float3 view = old.x * Row(30).xyz + old.y * Row(31).xyz + old.z * Row(32).xyz;
         if (view.z > slices.x) {
             const float2 pw = float2((view.x / view.z * lens.x + 1.0) * 0.5, (1.0 - view.y / view.z * lens.y) * 0.5);
-            const float ps = SliceOf(view.z, slices, grid.z);
-            const float3 uvw = float3(pw, (ps - 0.5) / grid.z);
+            const float3 uvw = float3(pw, SliceOf(view.z, slices, grid.z) / grid.z);
             if (all(uvw > 0.0) && all(uvw < 1.0)) {
                 const float4 history = LoadVolume(g_push.buffers[2], size, uvw);
                 if (all(history == history)) {

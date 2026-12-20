@@ -249,6 +249,16 @@ namespace wxl_modern_adt::fog::volumetric
     /// + vfog_integrate).
     std::vector<float> PlainVolume(const Params& params, const Grid& grid);
 
+    /// vfog_inject's media before the history (r, g, b, extinction per froxel, laid out as PlainVolume's): each froxel's
+    /// point at its slice moved by the frame's jitter (row 21.w).
+    std::vector<float> PlainMedia(const Params& params, const Grid& grid);
+    /// vfog_inject's history: each froxel blended with the frame before's media `before` at its cell's centre reprojected (row
+    /// 29's camera and weight, rows 30-32's axes): a froxel's media stands for its whole cell, the frames' jittered samples
+    /// averaged over its slice.
+    void BlendHistory(const Params& params, const Grid& grid, std::vector<float>& media, const std::vector<float>& before);
+    /// vfog_integrate over `media`: PlainVolume is Integrate(PlainMedia).
+    std::vector<float> Integrate(const Params& params, const Grid& grid, const std::vector<float>& media);
+
     /// What vfog_apply makes of the pixel at the target's (x + 0.5, y + 0.5) over a raw depth `raw` (the window's, 0..1):
     /// the colour and alpha blended over the scene; the volume sampled as the GPU does (trilinear between froxel centres,
     /// clamped). False: the pixel is left as it is

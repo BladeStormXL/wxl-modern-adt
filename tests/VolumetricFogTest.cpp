@@ -157,6 +157,80 @@ int main()
         Check(std::fabs(out[0] - 0.6f) < 0.02f && std::fabs(out[2] - 0.8f) < 0.02f, "...in the plain colour");
     }
 
+    // A still camera before a face a few yards into a sharp band (the fog on a mountain where it starts): the slices' jitter
+    // (FogWallNative.cpp's 8 Halton offsets) moves each froxel's sample along its slice, the history (0.9) averages them.
+    // The history is read at the cell's centre: the face's fog holds still and is the one a fine march gives. (Read at the
+    // jittered point's far side, as it was, the history slid off the face: there the twin gave an opacity of 0.002 to 0.08,
+    // moving up to 0.12 a frame, where the fine march gives about 0.35.)
+    {
+        static constexpr float kJitter[8] = {0.5f, 0.25f, 0.75f, 0.125f, 0.625f, 0.375f, 0.875f, 0.0625f};
+        const float camera[3] = {3612.8f + 200.0f, -104.6f, 40.0f};
+        Look sharp = look;
+        sharp.inside = 10.0f;   // the fog from 10 yards before the frontier, 310.8 yards on: whole there
+        const Grid small{16, 9, 128};
+        View v = LookingEast(camera);
+        v.farClip = 1277.0f;
+        // The frame before's world axes to view space (LookingEast's inverse): world x is view z, y is -view x, z is view y.
+        const float toView[3][4] = {{0.0f, 0.0f, 1.0f, 0.0f}, {-1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}};
+        std::memcpy(v.beforeToView, toView, sizeof toView);
+        std::memcpy(v.beforeCamera, camera, sizeof v.beforeCamera);
+        // The face: pixels along the screen's middle row, the scene 302 to 317 yards on (the band's first yards).
+        constexpr int kPixels = 16;
+        auto viewZ = [](int k) { return 302.0f + static_cast<float>(k); };
+        std::vector<float> history;
+        float last[kPixels] = {}, least[kPixels], most[kPixels], sum[kPixels] = {};
+        for (int k = 0; k < kPixels; ++k)
+            least[k] = 2.0f, most[k] = -1.0f;
+        float step = 0.0f;
+        Params p;
+        for (int frame = 0; frame < 96; ++frame) {
+            View f = v;
+            f.jitter = kJitter[frame % 8];
+            f.history = frame ? 0.9f : 0.0f;
+            uint32_t left = 0;
+            p = Make(f, sharp, town, small, left);
+            std::vector<float> media = PlainMedia(p, small);
+            BlendHistory(p, small, media, history);
+            const std::vector<float> volume = Integrate(p, small, media);
+            history = media;
+            for (int k = 0; k < kPixels; ++k) {
+                float o[4] = {};
+                PlainPixel(p, small, volume, 960.5f + 8.0f * k, 540.5f, p.rows[14][2] / viewZ(k) + p.rows[14][3], o);
+                if (frame >= 48) {
+                    step = std::max(step, std::fabs(o[3] - last[k]));
+                    least[k] = std::min(least[k], o[3]), most[k] = std::max(most[k], o[3]);
+                    sum[k] += o[3];
+                }
+                last[k] = o[3];
+            }
+        }
+        // Against a fine march of the plain density along each pixel's ray to the face.
+        float spread = 0.0f, apart = 0.0f;
+        for (int k = 0; k < kPixels; ++k) {
+            spread = std::max(spread, most[k] - least[k]);
+            const float wx = (960.5f + 8.0f * k) / 1920.0f, wy = 540.5f / 1080.0f;
+            const float ray[3] = {(wx * 2.0f - 1.0f) / p.rows[15][0], (1.0f - wy * 2.0f) / p.rows[15][1], 1.0f};
+            float depth = 0.0f;
+            constexpr int kSteps = 4000;
+            for (int s = 0; s < kSteps; ++s) {
+                const float z = (s + 0.5f) / kSteps * viewZ(k);
+                float at[3];
+                for (int c = 0; c < 3; ++c)
+                    at[c] = camera[c] + (ray[0] * p.rows[17][c] + ray[1] * p.rows[18][c] + ray[2] * p.rows[19][c]) * z;
+                depth += PlainDensity(p, at) * viewZ(k) / kSteps * std::sqrt(ray[0] * ray[0] + ray[1] * ray[1] + 1.0f);
+            }
+            const float want = 1.0f - std::exp(-depth);
+            apart = std::max(apart, std::fabs(sum[k] / 48.0f - want));
+            if (k % 5 == 0)
+                std::printf("     a still camera, the face %.0f yards on: opacity %.3f to %.3f over frames 48 to 95, the fine march %.3f\n", viewZ(k),
+                            least[k], most[k], want);
+        }
+        std::printf("     at most %.4f a frame, %.4f in all; the mean at most %.4f from the fine march\n", step, spread, apart);
+        // The froxels' own blur: a slice is about 18 yards deep there, its media whole across it (the fog starts up to a slice early).
+        Check(apart < 0.15f, "a still camera: the fog on a face where the band starts is the fine march's on average, within a slice's blur");
+        Check(spread < 0.08f && step < 0.07f, "...and it holds within a few hundredths, frame after frame");
+    }
+
     // The other sources: a VFOG and a liquid fog after the frontier, read back as the program reads them.
     {
         const float camera[3] = {3612.8f, -104.6f, 40.0f};

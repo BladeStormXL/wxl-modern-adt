@@ -262,7 +262,7 @@ namespace wxl_modern_adt::fog::volumetric
             v *= clip;
     }
 
-    std::vector<float> PlainVolume(const Params& params, const Grid& grid)
+    std::vector<float> PlainMedia(const Params& params, const Grid& grid)
     {
         std::vector<float> out(static_cast<size_t>(grid.x) * grid.y * grid.z * 4);
         const float* lens = params.rows[15];
@@ -284,34 +284,111 @@ namespace wxl_modern_adt::fog::volumetric
                     for (int c = 0; c < 3; ++c)
                         unit[c] = dir[c] / n;
                 }
-                float gathered[3] = {}, left = 1.0f, nearZ = params.rows[22][0];
                 for (uint32_t s = 0; s < grid.z; ++s) {
+                    // The froxel's point: its slice moved by the jitter (vfog_inject.hlsl).
                     const float z = SliceDepth(s + jitter, params);
                     const float rel[3] = {dir[0] * z, dir[1] * z, dir[2] * z};
                     const float p[3] = {camera[0] + rel[0], camera[1] + rel[1], camera[2] + rel[2]};
                     const float sigma = PlainDensity(params, p);
                     float extra[4];
                     SourceMedia(params, rel, unit, z, 1.0f / k, extra);
-                    // The media as stored (halves), then the step of vfog_integrate.
-                    const float sh = Half(sigma + extra[3]);
-                    float media[3];
+                    float* o = &out[((static_cast<size_t>(s) * grid.y + j) * grid.x + i) * 4];
                     for (int c = 0; c < 3; ++c)
-                        media[c] = Half((debugWall ? (c == 0 ? 1.0f : 0.0f) : plain[c]) * sigma + extra[c]);
+                        o[c] = (debugWall ? (c == 0 ? 1.0f : 0.0f) : plain[c]) * sigma + extra[c];
+                    o[3] = sigma + extra[3];
+                }
+            }
+        return out;
+    }
+
+    void BlendHistory(const Params& params, const Grid& grid, std::vector<float>& media, const std::vector<float>& before)
+    {
+        const float weight = params.rows[29][3];
+        if (!(weight > 0.0f) || before.size() != media.size())
+            return;
+        const float* lens = params.rows[15];
+        const float* camera = params.rows[20];
+        const float* slices = params.rows[22];
+        for (uint32_t s = 0; s < grid.z; ++s)
+            for (uint32_t j = 0; j < grid.y; ++j)
+                for (uint32_t i = 0; i < grid.x; ++i) {
+                    const float wx = (i + 0.5f) / grid.x, wy = (j + 0.5f) / grid.y;
+                    const float ray[3] = {(wx * 2.0f - 1.0f) / lens[0], (1.0f - wy * 2.0f) / lens[1], 1.0f};
+                    // The cell's centre (vfog_inject.hlsl): its media stands for the whole cell.
+                    const float z = SliceDepth(s + 0.5f, params);
+                    float old[3];
+                    for (int c = 0; c < 3; ++c)
+                        old[c] = camera[c] + (ray[0] * params.rows[17][c] + ray[1] * params.rows[18][c] + ray[2] * params.rows[19][c]) * z -
+                                 params.rows[29][c];
+                    float view[3];
+                    for (int c = 0; c < 3; ++c)
+                        view[c] = old[0] * params.rows[30][c] + old[1] * params.rows[31][c] + old[2] * params.rows[32][c];
+                    if (!(view[2] > slices[0]))
+                        continue;
+                    const float u = (view[0] / view[2] * lens[0] + 1.0f) * 0.5f, v = (1.0f - view[1] / view[2] * lens[1]) * 0.5f;
+                    // Its slice coordinate over the slices: the frame before's cell k at k + 0.5, its texel's centre.
+                    const float w = SliceOf(view[2], params) / grid.z;
+                    if (!(u > 0.0f && v > 0.0f && w > 0.0f && u < 1.0f && v < 1.0f && w < 1.0f))
+                        continue;
+                    // Trilinear between the texels' centres, clamped (volumetric.hlsli LoadVolume).
+                    const float c[3] = {u * grid.x - 0.5f, v * grid.y - 0.5f, w * grid.z - 0.5f};
+                    const uint32_t n[3] = {grid.x, grid.y, grid.z};
+                    int i0[3];
+                    float f[3];
+                    for (int a = 0; a < 3; ++a) {
+                        const float cc = std::clamp(c[a], 0.0f, static_cast<float>(n[a] - 1));
+                        i0[a] = std::min(static_cast<int>(cc), static_cast<int>(n[a]) - 1);
+                        f[a] = cc - static_cast<float>(i0[a]);
+                    }
+                    float history[4] = {};
+                    for (int k = 0; k < 8; ++k) {
+                        float wk = 1.0f;
+                        int idx[3];
+                        for (int a = 0; a < 3; ++a) {
+                            const int o = (k >> a) & 1;
+                            idx[a] = std::min(i0[a] + o, static_cast<int>(n[a]) - 1);
+                            wk *= o ? f[a] : 1.0f - f[a];
+                        }
+                        const float* t = &before[((static_cast<size_t>(idx[2]) * grid.y + idx[1]) * grid.x + idx[0]) * 4];
+                        for (int ch = 0; ch < 4; ++ch)
+                            history[ch] += wk * t[ch];
+                    }
+                    float* m = &media[((static_cast<size_t>(s) * grid.y + j) * grid.x + i) * 4];
+                    for (int ch = 0; ch < 4; ++ch)
+                        m[ch] = Half(m[ch] + (history[ch] - m[ch]) * weight);
+                }
+    }
+
+    std::vector<float> Integrate(const Params& params, const Grid& grid, const std::vector<float>& media)
+    {
+        std::vector<float> out(media.size());
+        const float* lens = params.rows[15];
+        for (uint32_t j = 0; j < grid.y; ++j)
+            for (uint32_t i = 0; i < grid.x; ++i) {
+                const float wx = (i + 0.5f) / grid.x, wy = (j + 0.5f) / grid.y;
+                const float ray[3] = {(wx * 2.0f - 1.0f) / lens[0], (1.0f - wy * 2.0f) / lens[1], 1.0f};
+                const float k = std::sqrt(ray[0] * ray[0] + ray[1] * ray[1] + 1.0f);
+                float gathered[3] = {}, left = 1.0f, nearZ = params.rows[22][0];
+                for (uint32_t s = 0; s < grid.z; ++s) {
+                    const size_t at = ((static_cast<size_t>(s) * grid.y + j) * grid.x + i) * 4;
+                    // The media as stored (halves), then the step of vfog_integrate.
+                    const float sh = Half(media[at + 3]);
                     const float farZ = SliceDepth(s + 1.0f, params);
                     const float d = (farZ - nearZ) * k;
                     nearZ = farZ;
                     if (sh > 1.0e-7f) {
                         const float through = std::exp(-sh * d);
                         for (int c = 0; c < 3; ++c)
-                            gathered[c] += left * media[c] * (1.0f - through) / sh;
+                            gathered[c] += left * Half(media[at + c]) * (1.0f - through) / sh;
                         left *= through;
                     }
-                    float* o = &out[((static_cast<size_t>(s) * grid.y + j) * grid.x + i) * 4];
-                    o[0] = Half(gathered[0]), o[1] = Half(gathered[1]), o[2] = Half(gathered[2]), o[3] = Half(left);
+                    out[at + 0] = Half(gathered[0]), out[at + 1] = Half(gathered[1]), out[at + 2] = Half(gathered[2]), out[at + 3] = Half(left);
                 }
             }
         return out;
     }
+
+    std::vector<float> PlainVolume(const Params& params, const Grid& grid) { return Integrate(params, grid, PlainMedia(params, grid)); }
 
     bool PlainPixel(const Params& params, const Grid& grid, const std::vector<float>& volume, float x, float y, float raw, float (&out)[4])
     {
