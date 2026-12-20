@@ -70,31 +70,40 @@ void CsMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane 
     const float sliceDxy = sliceLen * length(rayDir.xy);
     const bool splitSlice = sliceDz > 6.0 || (s_scatter > 0.0 && sliceLen > 18.0);
     float sigma = 0.0;
-    if (gs_wall != 0u && !(s_scatter > 0.0 && z0 >= slices.y * 0.96)) {
+    // With the field of the chunks, what lies past the frontier is whole to the froxels' far end: no horizon fade there (the
+    // outside never shows through, terrain, models or sky).
+    const bool chunks = ChunksFrontier();
+    if (gs_wall != 0u && !(s_scatter > 0.0 && z0 >= slices.y * 0.96 && !chunks)) {
         if (splitSlice) {
             // Two uniform stratified taps across [0, 0.5] and [0.5, 1.0] of thick slices: eliminates both vertical
             // fly-up strobing and grazing-horizon slice-jitter flicker.
             const float zA = SliceDepth(float(id.z) + 0.5 * grid.w, slices, grid.z);
             const float zB = SliceDepth(float(id.z) + 0.5 + 0.5 * grid.w, slices, grid.z);
-            float sA = Density(camera.xyz + rayWorld * zA, noise, zA * rayLen, sliceDz * 0.5, sliceDxy * 0.5);
-            float sB = Density(camera.xyz + rayWorld * zB, noise, zB * rayLen, sliceDz * 0.5, sliceDxy * 0.5);
+            float pastA, pastB;
+            float sA = WallDensity(camera.xyz + rayWorld * zA, noise, zA * rayLen, sliceDz * 0.5, sliceDxy * 0.5, pastA);
+            float sB = WallDensity(camera.xyz + rayWorld * zB, noise, zB * rayLen, sliceDz * 0.5, sliceDxy * 0.5, pastB);
             if (s_scatter > 0.0) {
-                sA *= HorizonFade(zA, slices.y);
-                sB *= HorizonFade(zB, slices.y);
+                sA *= lerp(HorizonFade(zA, slices.y), 1.0, pastA);
+                sB *= lerp(HorizonFade(zB, slices.y), 1.0, pastB);
             }
             sigma = 0.5 * (sA + sB);
         } else {
-            sigma = Density(p, noise, dist, sliceDz, sliceDxy);
+            float past;
+            sigma = WallDensity(p, noise, dist, sliceDz, sliceDxy, past);
             if (s_scatter > 0.0) {
-                sigma *= HorizonFade(z, slices.y);
+                sigma *= lerp(HorizonFade(z, slices.y), 1.0, past);
             }
         }
     }
     // Where the wall is, for the VFOG that give way to it: none from the band's inner side, wholly 50 yards past it (0 where the
-    // wall cannot reach: CullSources). The 50 yards is a chosen value.
+    // wall cannot reach: CullSources), over the sea level or, with the chunks, over their floor and past the frontier at
+    // every height. The 50 yards is a chosen value.
     float wallBand = 0.0;
-    if (gs_wall != 0u && s_band.z > 0.0 && p.z >= s_band.w) {
-        wallBand = smoothstep(s_band.x, s_band.x - 50.0, FrontierDistance(p.xy, s_counts));
+    if (gs_wall != 0u && s_band.z > 0.0) {
+        const float sd = FrontierDistance(p.xy, s_counts);
+        if (chunks ? (sd <= 0.0 || p.z >= FloorAt(p.xy, s_band.w)) : p.z >= s_band.w) {
+            wallBand = smoothstep(s_band.x, s_band.x - 50.0, sd);
+        }
     }
     float4 media = float4(0.0, 0.0, 0.0, 0.0);
     if (sigma > 0.0) {
@@ -114,7 +123,8 @@ void CsMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane 
         }
         const float3 pLight = splitSlice ? (camera.xyz + rayWorld * SliceDepth(float(id.z) + 0.5, slices, grid.z)) : p;
         const float4 topCol = Row(42);
-        const float heightFrac = saturate((pLight.z - s_band.w) / max(s_height.x + s_height.y, 1.0));
+        const float floorL = chunks ? FloorAt(pLight.xy, s_band.w) : s_band.w;
+        const float heightFrac = saturate((pLight.z - floorL) / max(s_height.x + s_height.y, 1.0));
         if (topCol.w > 0.0) {
             colour = lerp(colour, topCol.rgb, topCol.w * smoothstep(0.15, 0.85, heightFrac));
         }

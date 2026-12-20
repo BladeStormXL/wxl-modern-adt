@@ -6,6 +6,7 @@
 
 #include "client/Types.hpp"
 #include "draw/ProgramLibrary.hpp"
+#include "bind/Liquids.hpp"
 #include "fog/FogStyleFile.hpp"
 #include "fog/FogWallDevice.hpp"
 #include "fog/FogWallFrontier.hpp"
@@ -21,6 +22,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -58,6 +60,10 @@ namespace wxl_modern_adt::fog::wall
         Field g_field;
         styles::Frontier g_kind = styles::Frontier::File;
         ChunkMask g_chunks;
+        ChunkMask g_past;
+        uint32_t g_enclosed = 0;
+        HeightGrid g_heights;
+        std::vector<uint32_t> g_heightDirty;
     }
 
     using namespace detail;
@@ -72,7 +78,7 @@ namespace wxl_modern_adt::fog::wall
         device::FogWallDevice g_gpu;
 
         /// The field's texels.
-        std::vector<uint16_t> g_texels;
+        std::vector<uint32_t> g_texels;
         uint32_t g_version = 0;
         std::string g_source;
 
@@ -141,12 +147,54 @@ namespace wxl_modern_adt::fog::wall
             return {};
         }
 
+        /// The top of the liquids of a chunk (NaN: none): its tile's MH2O instances for the chunk (Liquid::CAreaData::GetChunkDesc
+        /// 0x008A3070 takes the chunk's aIndex x + 16 y, as CMapChunk::CreateLiquids 0x007C5690 asks it: wow_tlk_x64
+        /// LiquidSystem/LiquidData.cpp lines 32-40, WorldClient/MapChunk.cpp lines 754-792), the largest max_height_level
+        /// (wowdev ADT/v18.md lines 537-560), a depth-only instance at 0 (the same page, lines 609-657); a fog volume (a
+        /// visual-only material) is no surface.
+        float LiquidTop(const client::CMapArea* area, const client::CMapChunk* chunk)
+        {
+            float top = std::numeric_limits<float>::quiet_NaN();
+            if (!area->m_liquid)
+                return top;
+            const limits::Liquids m = bind::LiquidsOf(area->m_liquid);
+            const uint32_t c = static_cast<uint32_t>(chunk->m_aIndex.x) + 16u * static_cast<uint32_t>(chunk->m_aIndex.y);
+            if (!m.data || chunk->m_aIndex.x < 0 || chunk->m_aIndex.y < 0 || chunk->m_aIndex.x >= 16 || !limits::ChunkFits(m, c))
+                return top;
+            uint32_t instancesAt, count, attributesAt;
+            m.Chunk(c, instancesAt, count, attributesAt);
+            for (uint32_t k = 0; k < count; ++k) {
+                const limits::Instance i = m.At(instancesAt + k * limits::kInstanceBytes);
+                if (bind::FogLiquidType(i.type))
+                    continue;
+                const float h = limits::VertexFormat(m, i) == limits::kDepthOnly ? 0.0f : i.maxHeight;
+                if (std::isfinite(h) && !(top >= h))
+                    top = h;
+            }
+            return top;
+        }
+
+        /// A chunk's ground: the mean of its 145 heights (CMapChunk::m_height, over topLeftCoords.z as CMapChunk::CreateBounds
+        /// 0x007C5220 reads them), NaN while they are not there.
+        float GroundOf(const client::CMapChunk* chunk)
+        {
+            if (!chunk->m_height)
+                return std::numeric_limits<float>::quiet_NaN();
+            double sum = 0.0;
+            for (int i = 0; i < 145; ++i)
+                sum += chunk->m_height[i];
+            return static_cast<float>(sum / 145.0) + chunk->m_topLeftCoords.z;
+        }
+
         /// The impassable chunks of the tiles loaded: CMap::m_areaTable (64 x 64 CMapArea*, 0x00CE48D0), an area read once
         /// its file is (no async object, as CMap::GetChunkFacets 0x007A5A60 asks), each chunk's MAPOBJ_FLAG_IMPASSABLE (64,
-        /// CMapBaseObj +0x0C) that CMapChunk::Create (0x007C64B0) sets from the MCNK flag 0x2, its cell from m_cOffset.
-        ChunkMask ReadChunks()
+        /// CMapBaseObj +0x0C) that CMapChunk::Create (0x007C64B0) sets from the MCNK flag 0x2, its cell from m_cOffset. The
+        /// floor of each chunk not known yet goes into g_heights (its cell then into g_heightDirty); `floors` tells whether
+        /// one did.
+        ChunkMask ReadChunks(bool& floors)
         {
             constexpr uint32_t kImpassable = 64;
+            floors = false;
             ChunkMask mask;
             const auto* table = reinterpret_cast<client::CMapArea* const*>(::wxl::offsets::CMap::m_areaTable);
             for (uint32_t i = 0; i < 64u * 64u; ++i) {
@@ -156,12 +204,34 @@ namespace wxl_modern_adt::fog::wall
                 for (const client::CMapChunk* chunk : area->m_mapChunks) {
                     if (!chunk)
                         continue;
+                    const int32_t u = CellU(chunk->m_cOffset.y), v = CellV(chunk->m_cOffset.x);
                     const uint32_t flags = *reinterpret_cast<const uint32_t*>(reinterpret_cast<const uint8_t*>(chunk) + 0x0C);
                     if (flags & kImpassable)
-                        mask.Set(CellU(chunk->m_cOffset.y), CellV(chunk->m_cOffset.x));
+                        mask.Set(u, v);
+                    if (!g_heights.Known(u, v)) {
+                        const float ground = GroundOf(chunk);
+                        if (ground == ground && g_heights.Set(u, v, ChunkFloor(ground, LiquidTop(area, chunk)))) {
+                            g_heightDirty.push_back(static_cast<uint32_t>(v) * kWorldChunks + static_cast<uint32_t>(u));
+                            floors = true;
+                        }
+                    }
                 }
             }
             return mask;
+        }
+
+        /// The Direct3D 9 field's floors from g_heights (the sea level where none is known), and its texels.
+        void MakeFloors()
+        {
+            if (g_kind == styles::Frontier::Chunks && !g_field.Empty()) {
+                g_field.floors.resize(g_field.values.size());
+                for (uint32_t j = 0; j < g_field.height; ++j)
+                    for (uint32_t i = 0; i < g_field.width; ++i)
+                        g_field.floors[static_cast<size_t>(j) * g_field.width + i] =
+                            g_heights.At(g_field.x0 + i * g_field.step, g_field.y0 + j * g_field.step, g_params.seaLevel);
+            }
+            g_texels = Texels(g_field, g_params.seaLevel);
+            ++g_version;
         }
 
         uint64_t g_chunksPolled = 0;
@@ -180,10 +250,15 @@ namespace wxl_modern_adt::fog::wall
         {
             const styles::Frontier kind = styles::CurrentFrontier();
             const uint64_t now = GetTickCount64();
+            bool floors = false;
             if (mapId != g_map || kind != g_kind) {
+                if (mapId != g_map) {
+                    g_heights.Clear();
+                    g_heightDirty.clear();
+                }
                 g_kind = kind;
                 if (kind == styles::Frontier::Chunks) {
-                    g_chunks = ReadChunks();
+                    g_chunks = ReadChunks(floors);
                     g_chunksPolled = now;
                 }
                 MakeFrontier(mapId);
@@ -192,9 +267,14 @@ namespace wxl_modern_adt::fog::wall
             if (kind != styles::Frontier::Chunks || now - g_chunksPolled < kChunkPollMs)
                 return false;
             g_chunksPolled = now;
-            ChunkMask chunks = ReadChunks();
-            if (chunks == g_chunks)
+            ChunkMask chunks = ReadChunks(floors);
+            if (chunks == g_chunks) {
+                // New floors alone (a tile streamed in): the Direct3D 9 field's floors made again; the native wall sends the
+                // cells of g_heightDirty.
+                if (floors)
+                    MakeFloors();
                 return false;
+            }
             g_chunks = std::move(chunks);
             MakeFrontier(mapId);
             return true;
@@ -206,23 +286,35 @@ namespace wxl_modern_adt::fog::wall
                 return g_field.At(x, y);
             // As far as the wall can be seen from: the field's own search ends at the band.
             const int32_t cells = static_cast<int32_t>(std::ceil((g_params.inside + g_params.reach) / kChunkYards)) + 1;
-            return ChunkDistance(g_chunks, x, y, cells);
+            return ChunkDistance(g_past, x, y, cells);
+        }
+
+        bool PastFrontierIn(float x0, float y0, float x1, float y1)
+        {
+            return g_on && g_kind == styles::Frontier::Chunks && AnyPast(g_past, x0, y0, x1, y1);
         }
 
         void MakeFrontier(int32_t mapId)
         {
             g_map = mapId;
             // Baked for the farthest reach the client allows (BakeMargin): the reach follows the far clip without a new bake.
+            g_past = {};
+            g_enclosed = 0;
             if (g_kind == styles::Frontier::Chunks) {
                 g_shape = {};
                 const double start = Milliseconds();
-                g_field = BakeChunks(g_chunks, BakeMargin(g_params), 8.0f, 1024, SearchCells(g_params));
-                char line[240];
+                g_past = PastFrontier(g_chunks, g_enclosed);
+                g_field = BakeChunks(g_past, BakeMargin(g_params), 8.0f, 1024, SearchCells(g_params));
+                g_field.lift = true;
+                char line[400];
                 std::snprintf(line, sizeof line,
-                              "the map's impassable chunks (fog_styles.json \"frontier\": \"chunks\"): %u loaded, cells u %d..%d v %d..%d, searched "
-                              "%d chunks out, baked in %.1f ms",
-                              g_chunks.count, g_chunks.box[0], g_chunks.box[2], g_chunks.box[1], g_chunks.box[3], SearchCells(g_params),
-                              Milliseconds() - start);
+                              "the map's impassable chunks (fog_styles.json \"frontier\": \"chunks\"): %u loaded, cells u %d..%d v %d..%d, %s; "
+                              "searched %d chunks out, baked in %.1f ms; the fog over the floors of %zu chunks known (their ground or the "
+                              "liquid above it), whole at every height from %.0f yards inside the frontier",
+                              g_chunks.count, g_chunks.box[0], g_chunks.box[2], g_chunks.box[1], g_chunks.box[3],
+                              g_enclosed ? ("they enclose " + std::to_string(g_enclosed) + " passable chunks: all around them is past the frontier").c_str()
+                                         : "they enclose no passable chunk (a line or an open ring): only they are past the frontier",
+                              SearchCells(g_params), Milliseconds() - start, g_heights.keys.size(), kLiftStart);
                 g_source = line;
             } else if (g_kind == styles::Frontier::None) {
                 g_shape = {};
@@ -232,10 +324,7 @@ namespace wxl_modern_adt::fog::wall
                 g_shape = ShapeOf(mapId, g_source);
                 g_field = Bake(g_shape, BakeMargin(g_params), 8.0f, 1024);
             }
-            g_texels.resize(g_field.values.size());
-            for (size_t i = 0; i < g_texels.size(); ++i)
-                g_texels[i] = Encode(g_field.values[i]);
-            ++g_version;
+            MakeFloors();
             g_probeDue = true;
             g_probeFirst = true;
             g_lastValid = false;
@@ -423,7 +512,8 @@ namespace wxl_modern_adt::fog::wall
         row(24, g_params.fullHeight, g_params.fadeHeight, LeastStep(g_params), f.record ? 1.0f : 0.0f);
         row(25, f.plain[0], f.plain[1], f.plain[2], 1.0f);
         row(26, 0.0f, g_debug ? 1.0f : 0.0f, 0.0f, 0.0f);
-        row(27, veil, 0.0f, 0.0f, 0.0f);
+        // The floors and the fog whole past the frontier (the "chunks" frontier), their decode.
+        row(27, veil, g_field.lift ? 1.0f : 0.0f, 2.0f * kFloorSpan, -kFloorSpan);
 
         double gpu = 0.0;
         if (g_gpu.GpuTime(gpu)) {

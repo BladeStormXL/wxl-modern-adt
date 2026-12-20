@@ -56,10 +56,14 @@ namespace wxl_modern_adt::fog::wall
             uint32_t sourceFrames = 0, sourceWritten = 0, vfogSum = 0, liquidSum = 0, vfogMost = 0, liquidMost = 0, sourcesLeft = 0, rowsMost = 0;
             /// The frontier's field from the chunks: the most words of vfog_frontier's block (0: not from the chunks).
             uint32_t fieldWordsMost = 0;
+            /// The chunks' floors sent to their volume (vfog_heights), cells.
+            uint32_t floorCells = 0;
             uint64_t since = 0;
             std::string why;
         };
         NativeTally g_nativeTally;
+        /// The next of g_heights.keys sent again to the floors' volume.
+        size_t g_floorCursor = 0;
         bool g_nativeTold = false;
         int32_t g_sourcesToldMap = -1;
         uint32_t g_lastRefusal = 0;
@@ -74,10 +78,11 @@ namespace wxl_modern_adt::fog::wall
         /// `why`; a pass not written leaves the ones after it out (they read what it writes). True when all were written.
         bool WritePasses(const wxl::GxNative& gx, const volumetric::Params& params, const volumetric::Grid& grid, bool odd,
                          uint32_t (&results)[volumetric::kMaxPasses], std::string& why, const volumetric::FieldFrontier* field = nullptr,
-                         const std::vector<uint32_t>* fieldBlock = nullptr)
+                         const std::vector<uint32_t>* fieldBlock = nullptr, const std::vector<std::vector<uint32_t>>* floorBlocks = nullptr)
         {
             volumetric::Pass passes[volumetric::kMaxPasses];
-            const uint32_t count = volumetric::Describe(grid, odd, passes, field);
+            const uint32_t floorPasses = floorBlocks ? static_cast<uint32_t>(floorBlocks->size()) : 0u;
+            const uint32_t count = volumetric::Describe(grid, odd, passes, field, floorPasses);
             for (uint32_t& r : results)
                 r = WXL_GX_NATIVE_INVALID;
             why.clear();
@@ -89,7 +94,12 @@ namespace wxl_modern_adt::fog::wall
                     bytes = fieldBlock ? fieldBlock->data() : nullptr;
                     size = fieldBlock ? static_cast<uint32_t>(fieldBlock->size() * sizeof(uint32_t)) : 0u;
                 }
-                WXL_GxNativeInput inputs[4];
+                if (passes[i].floorBlock && floorBlocks && passes[i].floorBlock <= floorBlocks->size()) {
+                    const std::vector<uint32_t>& block = (*floorBlocks)[passes[i].floorBlock - 1];
+                    bytes = block.data();
+                    size = static_cast<uint32_t>(block.size() * sizeof(uint32_t));
+                }
+                WXL_GxNativeInput inputs[5];
                 std::memcpy(inputs, passes[i].inputs, sizeof inputs);
                 uint32_t inputCount = passes[i].inputCount;
                 const bool integrate = std::strcmp(passes[i].name, volumetric::kPrograms[2]) == 0;
@@ -158,9 +168,12 @@ namespace wxl_modern_adt::fog::wall
                                t.farthest > -3.0e38f ? t.farthest : 0.0f, here, t.history, t.farLeast < 3.0e38f ? t.farLeast : 0.0f, t.farMost,
                                styles::Current());
             if (t.frames && t.fieldWordsMost)
-                wxl::Log::Info("fog wall (native): the last minute: map {}: the frontier from {} impassable chunks loaded, its field of {} x {} "
-                               "samples around the camera written by vfog_frontier each frame drawn, its block at most {} bytes (of {})",
-                               g_map, g_chunks.count, kNativeFieldSide, kNativeFieldSide, t.fieldWordsMost * 4u, WXL_GX_NATIVE_MAX_PARAM_BYTES);
+                wxl::Log::Info("fog wall (native): the last minute: map {}: the frontier from {} impassable chunks loaded ({} passable chunks "
+                               "enclosed{}), its field of {} x {} samples around the camera written by vfog_frontier each frame drawn, its block "
+                               "at most {} bytes (of {}); the floors of {} chunks known, {} cells sent to their volume by vfog_heights",
+                               g_map, g_chunks.count, g_enclosed, g_enclosed ? ": all around is past the frontier" : ": only the impassable ones are past it",
+                               kNativeFieldSide, kNativeFieldSide, t.fieldWordsMost * 4u, WXL_GX_NATIVE_MAX_PARAM_BYTES, g_heights.keys.size(),
+                               t.floorCells);
             if (t.sourceFrames)
                 wxl::Log::Info("volumetric fog (native): the last minute: map {}: {} frames with VFOG or liquid fog volumes near the camera, {} "
                                "written; {:.2f} VFOG and {:.2f} liquid fogs a frame (at most {} and {}), {} left out (no room), at most {} rows of "
@@ -301,17 +314,37 @@ namespace wxl_modern_adt::fog::wall
         volumetric::FieldFrontier field;
         std::vector<uint32_t> fieldBlock;
         if (chunks) {
-            const NativeField nf = NativeFieldAt(g_chunks, f.camera[0], f.camera[1], farEnd, SearchCells(g_params));
+            const NativeField nf = NativeFieldAt(g_past, f.camera[0], f.camera[1], farEnd, SearchCells(g_params));
             field.x0 = nf.x0, field.y0 = nf.y0, field.step = nf.step, field.side = kNativeFieldSide;
             fieldBlock = nf.Block();
             t.fieldWordsMost = std::max(t.fieldWordsMost, static_cast<uint32_t>(fieldBlock.size()));
+        }
+        // The chunks' floors into their volume (world cells, kept from frame to frame): the cells new since the last frame
+        // first, else the cells known in turn, a block a frame (so a volume the renderer made again is filled within a few
+        // frames).
+        std::vector<std::vector<uint32_t>> floorBlocks;
+        if (chunks) {
+            for (uint32_t k = 0; k < volumetric::kMaxFloorPasses && !g_heightDirty.empty(); ++k) {
+                const size_t n = std::min<size_t>(g_heightDirty.size(), kHeightsPerBlock);
+                floorBlocks.push_back(HeightBlock(g_heights, g_heightDirty.data() + g_heightDirty.size() - n, n));
+                g_heightDirty.resize(g_heightDirty.size() - n);
+            }
+            if (floorBlocks.empty() && !g_heights.keys.empty()) {
+                if (g_floorCursor >= g_heights.keys.size())
+                    g_floorCursor = 0;
+                const size_t n = std::min<size_t>(g_heights.keys.size() - g_floorCursor, kHeightsPerBlock);
+                floorBlocks.push_back(HeightBlock(g_heights, g_heights.keys.data() + g_floorCursor, n));
+                g_floorCursor += n;
+            }
+            for (const auto& b : floorBlocks)
+                t.floorCells += b.empty() ? 0u : b[0];
         }
         const volumetric::Params params = volumetric::Make(v, look, wallNow ? g_shape : kNoFrontier, grid, left, others ? sources : nullptr,
                                                            &sourcesLeft, chunks ? &field : nullptr);
         uint32_t results[volumetric::kMaxPasses];
         std::string why;
         const bool ok = WritePasses(*f.gx, params, grid, (g_nativeFrames & 1u) != 0, results, why, chunks ? &field : nullptr,
-                                    chunks ? &fieldBlock : nullptr);
+                                    chunks ? &fieldBlock : nullptr, chunks ? &floorBlocks : nullptr);
         ++g_nativeFrames;
         g_beforeValid = ok;
         g_beforeMode = key;

@@ -52,10 +52,16 @@ namespace wxl_modern_adt::fog::wall
         float x0 = 0.0f, y0 = 0.0f, step = 1.0f;
         uint32_t width = 0, height = 0;
         std::vector<float> values;
+        /// The "chunks" frontier: the fog's floor at each sample (FogWallChunks.hpp HeightGrid; empty: the sea level), and
+        /// the fog whole at every height from kLiftYards inside the frontier on (Density). Off: the wall over the sea level.
+        std::vector<float> floors;
+        bool lift = false;
 
         bool Empty() const { return values.empty(); }
         /// Bilinear between the four samples around (x, y), clamped at the edges (as the texture's CLAMP address reads it).
         float At(float x, float y) const;
+        /// The floor there, the same way; `fallback` without floors.
+        float FloorAt(float x, float y, float fallback) const;
     };
 
     /// The shape's bounds widened by `margin` yards on each side, sampled every `leastStep` yards or coarser so neither side
@@ -67,6 +73,12 @@ namespace wxl_modern_adt::fog::wall
     inline constexpr float kSpan = 2048.0f;
     uint16_t Encode(float distance);
     float Decode(uint16_t value);
+    /// The floor in the texture's second channel: h = value / 65535 * kFloorSpan * 2 - kFloorSpan (an eighth of a yard).
+    inline constexpr float kFloorSpan = 4096.0f;
+    uint16_t EncodeFloor(float height);
+    float DecodeFloor(uint16_t value);
+    /// The field's texels (G16R16: the distance in the low half, the floor in the high half; `fallback` without floors).
+    std::vector<uint32_t> Texels(const Field& field, float fallback);
 
     /// The wall's numbers (all chosen values).
     struct Params
@@ -93,8 +105,14 @@ namespace wxl_modern_adt::fog::wall
     /// The march stops once the optical depth passes this (exp(-7): 0.09 % of the scene left).
     inline constexpr float kOpaqueDepth = 7.0f;
 
-    /// The fog's density at a point `distance` yards inside the frontier and `z` high.
+    /// The fog's density at a point `distance` yards inside the frontier and `z` high (over the sea level).
     float Density(const Params& p, float distance, float z);
+    /// The same over the floor `floor`; `lift` (the "chunks" frontier): nothing under the floor (the ground, a liquid's
+    /// surface), and the height's limit lifted from kLiftYards inside the frontier to it (whole at every height past it).
+    float Density(const Params& p, float distance, float z, float floor, bool lift);
+    /// Yards inside the frontier from which the lift starts, a smoothstep to the frontier: what lies past it never shows,
+    /// terrain, models or sky. One chunk: a chosen value.
+    inline constexpr float kLiftStart = 33.333332f;
 
     /// What the march gives a ray: the optical depth and the depth-weighted distance of the fog along it (its colour is the
     /// height fog's colour there).

@@ -79,14 +79,19 @@ namespace wxl_modern_adt::fog::volumetric
     {
         const float* band = params.rows[23];
         const float* height = params.rows[24];
-        if (p[2] < band[3])
+        // The field of the chunks (row 33's circles -1): over the chunks' floors, whole at every height past the frontier.
+        const bool chunks = params.rows[33][2] < -0.5f;
+        if (!chunks && p[2] < band[3])
             return 0.0f;
         // The frontier as the program reads it (circles, then polygons; the union the deepest part).
         const float s = FrontierOf(params, p[0], p[1]);
         if (s > band[0])
             return 0.0f;
+        const float floor = chunks && params.floors ? params.floors->At(p[0], p[1], band[3]) : band[3];
         const float o = Smoothstep(band[0], -band[1], s);
-        const float h = 1.0f - Smoothstep(height[0], height[0] + height[1], p[2] - band[3]);
+        float h = 1.0f - Smoothstep(height[0], height[0] + height[1], p[2] - floor);
+        if (chunks)
+            h = std::max(p[2] >= floor ? h : 0.0f, Smoothstep(wall::kLiftStart, 0.0f, s));
         const float cover = band[2] * o * h;
         return cover;
     }
@@ -94,11 +99,15 @@ namespace wxl_modern_adt::fog::volumetric
     float WallBand(const Params& params, const float (&p)[3])
     {
         const float* band = params.rows[23];
-        if (!(band[2] > 0.0f) || p[2] < band[3])
+        const bool chunks = params.rows[33][2] < -0.5f;
+        if (!(band[2] > 0.0f))
             return 0.0f;
         if (params.rows[33][2] == 0.0f && !(params.rows[33][3] > 0.0f))
             return 0.0f;
         const float s = FrontierOf(params, p[0], p[1]);
+        const float floor = chunks && params.floors ? params.floors->At(p[0], p[1], band[3]) : band[3];
+        if (chunks ? !(s <= 0.0f || p[2] >= floor) : p[2] < band[3])
+            return 0.0f;
         return s > band[0] ? 0.0f : Smoothstep(band[0], band[0] - 50.0f, s);
     }
 

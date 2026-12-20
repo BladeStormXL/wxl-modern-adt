@@ -172,7 +172,7 @@ namespace wxl_modern_adt::fog::volumetric
         return p;
     }
 
-    uint32_t Describe(const Grid& grid, bool odd, Pass (&out)[kMaxPasses], const FieldFrontier* field)
+    uint32_t Describe(const Grid& grid, bool odd, Pass (&out)[kMaxPasses], const FieldFrontier* field, uint32_t floorPasses)
     {
         const uint32_t current = odd ? kMediaOdd : kMediaEven, before = odd ? kMediaEven : kMediaOdd;
         const uint32_t half = WXL_GX_NATIVE_VOLUME_RGBA16F;
@@ -199,6 +199,17 @@ namespace wxl_modern_adt::fog::volumetric
             p.inputs[0] = VolumeInput(kField, WXL_GX_NATIVE_VOLUME_R32F, field->side, field->side, 1, WXL_GX_NATIVE_SAMPLER_STORAGE);
             p.inputCount = 1;
             p.fieldParams = true;
+            // vfog_heights: blocks of the chunks' floors into their volume (world cells, kept from frame to frame).
+            for (uint32_t k = 0; k < std::min(floorPasses, kMaxFloorPasses); ++k) {
+                Pass& h = out[n++];
+                h.name = kFloorsProgram;
+                h.flags = WXL_GX_NATIVE_COMPUTE;
+                h.rect[0] = static_cast<int32_t>((wall::kHeightsPerBlock + 63u) / 64u);
+                h.rect[1] = h.rect[2] = 1;
+                h.inputs[0] = VolumeInput(kFloors, WXL_GX_NATIVE_VOLUME_RG16F, wall::kWorldChunks, wall::kWorldChunks, 1, WXL_GX_NATIVE_SAMPLER_STORAGE);
+                h.inputCount = 1;
+                h.floorBlock = 1 + k;
+            }
         }
         // vfog_inject: this frame's media by address, the noise sampled, the frame before's media by address (read filtered:
         // a sampled volume is copied into its image before the pass, which cost more, as measured).
@@ -213,7 +224,8 @@ namespace wxl_modern_adt::fog::volumetric
             p.inputCount = 3;
             if (withField) {
                 p.inputs[3] = VolumeInput(kField, WXL_GX_NATIVE_VOLUME_R32F, field->side, field->side, 1, WXL_GX_NATIVE_SAMPLER_STORAGE);
-                p.inputCount = 4;
+                p.inputs[4] = VolumeInput(kFloors, WXL_GX_NATIVE_VOLUME_RG16F, wall::kWorldChunks, wall::kWorldChunks, 1, WXL_GX_NATIVE_SAMPLER_STORAGE);
+                p.inputCount = 5;
             }
             p.params = true;
         }

@@ -2,7 +2,7 @@
 // The fog wall's own Direct3D 9 calls, apart from the client so a test runs them on a real device: its full-screen pass
 // (shaders/FogWall.hlsl) drawn into the bound render target between a Capture and an Apply of one state block made by
 // CreateStateBlock(D3DSBT_ALL) (never BeginStateBlock: it writes the device's vtable back and takes out the core's Reset (16)
-// and Present (17) detours). The frontier's field is an L16 texture made through a system-memory copy and UpdateTexture
+// and Present (17) detours). The frontier's field is a G16R16 texture (the distance, the floor) made through a system-memory copy and UpdateTexture
 // into the default pool (no managed pool, which a D3D9Ex device refuses). The field, the state block and the timing queries
 // are the default-pool objects: ReleaseDefault() on OnDeviceLost and before the client releases its device resources;
 // none is made while the device is lost and not yet reset (TestCooperativeLevel). The field is uploaded again after.
@@ -29,7 +29,7 @@ namespace wxl_modern_adt::fog::device
         /// Draws the wall over the bound render target, sampling `depth` (wxl.scene's INTZ) and the field (`texels`, width x
         /// height 16-bit values, uploaded when `version` changes). `time` asks for the pass's GPU time (timestamp queries,
         /// read some frames later by GpuTime). False, with `error`, when nothing was drawn; the device's state as it was.
-        bool Draw(IDirect3DDevice9* device, IDirect3DBaseTexture9* depth, const WallPass& pass, const std::vector<uint16_t>& texels,
+        bool Draw(IDirect3DDevice9* device, IDirect3DBaseTexture9* depth, const WallPass& pass, const std::vector<uint32_t>& texels,
                   uint32_t width, uint32_t height, uint32_t version, bool time, const char** error);
 
         /// The bound render target's pixel (x, y) read back (a StretchRect into a 1x1 target, then GetRenderTargetData: the
@@ -57,7 +57,7 @@ namespace wxl_modern_adt::fog::device
 
     private:
         bool Make(IDirect3DDevice9* device, const char** error);
-        bool Upload(const std::vector<uint16_t>& texels, uint32_t width, uint32_t height, uint32_t version);
+        bool Upload(const std::vector<uint32_t>& texels, uint32_t width, uint32_t height, uint32_t version);
 
         IDirect3DDevice9* m_device = nullptr;
         IDirect3DStateBlock9* m_block = nullptr;

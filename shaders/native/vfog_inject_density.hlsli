@@ -63,16 +63,26 @@ float Noise(float3 p, uint slot, float dist)
     return saturate(base - detailShare * (1.0 - detail) * (1.0 - base));
 }
 
+/// Whether the frontier is the field of the chunks (row 33's circles -1): the floors and the lift past the frontier.
+bool ChunksFrontier() { return s_counts.z < -0.5; }
+
+/// Yards inside the frontier from which the fog is whole at every height (fog/FogWallShape.hpp kLiftStart, one chunk).
+static const float kLiftStart = 33.333332;
+
 /// The fog's density per yard at `p` (world), at `dist` yards from the camera; sliceDz/sliceDxy pre-filter the edges
-/// against the froxel slice's vertical/horizontal footprint so flying high never strobes across thin cloud tops.
-float Density(float3 p, uint noise, float dist, float sliceDz, float sliceDxy)
+/// against the froxel slice's vertical/horizontal footprint so flying high never strobes across thin cloud tops. `past`:
+/// how much the point lies past the frontier, where the fog is whole at every height (the field of the chunks; else 0).
+float WallDensity(float3 p, uint noise, float dist, float sliceDz, float sliceDxy, out float past)
 {
+    past = 0.0;
     // No wall this frame (the other sources alone): nothing to work out.
     if (s_band.z <= 0.0) {
         return 0.0;
     }
-    // Nothing under the sea's level: the rays the Direct3D 9 wall stopped on it (the water writes no depth).
-    if (p.z < s_band.w - 0.5 * sliceDz) {
+    const bool chunks = ChunksFrontier();
+    // Nothing under the sea's level: the rays the Direct3D 9 wall stopped on it (the water writes no depth). With the
+    // chunks, under their floor (below, once the frontier is known).
+    if (!chunks && p.z < s_band.w - 0.5 * sliceDz) {
         return 0.0;
     }
     const float s = FrontierDistance(p.xy, s_counts);
@@ -80,12 +90,19 @@ float Density(float3 p, uint noise, float dist, float sliceDz, float sliceDxy)
     if (s > s_band.x + halfDxy) {
         return 0.0;
     }
+    const float floorZ = chunks ? FloorAt(p.xy, s_band.w) : s_band.w;
+    if (chunks) {
+        past = smoothstep(kLiftStart + halfDxy, -halfDxy, s);
+        if (past <= 0.0 && p.z < floorZ - 0.5 * sliceDz) {
+            return 0.0;
+        }
+    }
     float band = smoothstep(s_band.x + halfDxy, -s_band.y - halfDxy, s);
     if (s_scatter > 0.0) {
         // Gentle feather on the inner edge of the cloud sea so no hard circular ring shows over the harbor.
         band = lerp(band, band * sqrt(max(band, 0.0)), saturate(s_scatter));
     }
-    const float zAbove = p.z - s_band.w;
+    const float zAbove = p.z - floorZ;
     const float halfDz = 0.5 * sliceDz;
     // Soften high-frequency crest/erosion aliasing both up close (12x12 px froxel blocks when walking into the wall)
     // and in very deep distant froxel slices (400-900 yd).
@@ -94,7 +111,7 @@ float Density(float3 p, uint noise, float dist, float sliceDz, float sliceDxy)
     const float effWave = s_heightWave * farSmooth * lerp(0.35, 1.0, nearSmooth);
     // Fast rejection above the highest the crest wave can reach (saves noise fetches in open sky).
     const float maxTop = (s_height.x + s_height.y) * (effWave > 0.0 ? lerp(1.0, 1.45, saturate(effWave)) : 1.0) + halfDz;
-    if (zAbove >= maxTop) {
+    if (zAbove >= maxTop && past <= 0.0) {
         return 0.0;
     }
     const float k = s_height.z * farSmooth * lerp(0.30, 1.0, nearSmooth);
@@ -111,7 +128,11 @@ float Density(float3 p, uint noise, float dist, float sliceDz, float sliceDxy)
         effFull *= wave;
         effFade *= wave;
     }
-    const float height = 1.0 - smoothstep(effFull - halfDz, effFull + effFade + halfDz, zAbove);
+    float height = 1.0 - smoothstep(effFull - halfDz, effFull + effFade + halfDz, zAbove);
+    if (chunks) {
+        // Nothing under the floor (the ground, a liquid's surface); whole at every height past the frontier.
+        height = max(zAbove >= -halfDz ? height : 0.0, past);
+    }
     const float cover = band * height;
     if (cover <= 0.0) {
         return 0.0;
@@ -121,6 +142,12 @@ float Density(float3 p, uint noise, float dist, float sliceDz, float sliceDxy)
     }
     // Erosion: near the band's inner side only the noise's dense parts are left (the forms), deep in it all is fog.
     return s_band.z * saturate(cover * (1.0 + k) - k * (1.0 - n));
+}
+
+float Density(float3 p, uint noise, float dist, float sliceDz, float sliceDxy)
+{
+    float past;
+    return WallDensity(p, noise, dist, sliceDz, sliceDxy, past);
 }
 
 /// Smoothly dissolves the storybook cloud sea before the froxel frustum's far plane (slices.y), eliminating both the

@@ -189,9 +189,20 @@ namespace
         volumetric::Pass passes[volumetric::kMaxPasses];
         const uint32_t count = volumetric::Describe(grid, false, passes, &ff);
         Check(count == 5 && std::strcmp(passes[1].name, volumetric::kFrontierProgram) == 0 && passes[1].fieldParams &&
-                  std::strcmp(passes[2].name, volumetric::kPrograms[1]) == 0 && passes[2].inputCount == 4 &&
+                  std::strcmp(passes[2].name, volumetric::kPrograms[1]) == 0 && passes[2].inputCount == 5 &&
                   passes[2].inputs[3].texture == passes[1].inputs[0].texture && passes[2].inputs[3].reserved == passes[1].inputs[0].reserved,
               "vfog_frontier before vfog_inject, which reads its field as input 3");
+        Check(passes[2].inputs[4].texture == WXL_GX_NATIVE_VOLUME(volumetric::kFloors, WXL_GX_NATIVE_VOLUME_RG16F) &&
+                  passes[2].inputs[4].reserved == WXL_GX_NATIVE_VOLUME_SIZE(kWorldChunks, kWorldChunks, 1) &&
+                  passes[2].inputs[4].sampler == WXL_GX_NATIVE_SAMPLER_STORAGE,
+              "vfog_inject reads the chunks' floors as input 4 (a texel a world cell, by address)");
+        const uint32_t withFloors = volumetric::Describe(grid, false, passes, &ff, 2);
+        Check(withFloors == 7 && std::strcmp(passes[2].name, volumetric::kFloorsProgram) == 0 && passes[2].floorBlock == 1 &&
+                  std::strcmp(passes[3].name, volumetric::kFloorsProgram) == 0 && passes[3].floorBlock == 2 &&
+                  passes[2].inputs[0].texture == passes[4].inputs[4].texture && passes[2].rect[0] * 64 >= static_cast<int32_t>(kHeightsPerBlock) &&
+                  std::strcmp(passes[4].name, volumetric::kPrograms[1]) == 0,
+              "two blocks of floors: two vfog_heights passes after vfog_frontier and before vfog_inject, into its input 4");
+        Check(volumetric::Describe(grid, false, passes, nullptr, 2) == 4, "no field: no floors written");
         Check(volumetric::Describe(grid, false, passes) == 4 && passes[1].inputCount == 3, "without a field: the four passes as before");
         // The twin reads the field as vfog_inject does: the wall's density at the chunks, none deep inside.
         Field twinField;
@@ -206,6 +217,159 @@ namespace
               "the twin: the wall whole in the chunks, nothing 400 yards inside");
         Check(volumetric::WallBand(params, atWall) == 1.0f && volumetric::WallBand(params, deep) == 0.0f, "the twin's wall band from the field");
     }
+
+    /// A ring of impassable chunks: the border of the square u, v 600..610, without its four corners when `corners` is false
+    /// (a corner touch still closes it), with a gap at (605, 600) when `gap`.
+    ChunkMask Ring(bool corners, bool gap)
+    {
+        ChunkMask m;
+        for (int32_t a = 600; a <= 610; ++a)
+            for (int32_t b = 600; b <= 610; ++b) {
+                const bool border = a == 600 || a == 610 || b == 600 || b == 610;
+                const bool corner = (a == 600 || a == 610) && (b == 600 || b == 610);
+                if (!border || (corner && !corners) || (gap && a == 605 && b == 600))
+                    continue;
+                m.Set(a, b);
+            }
+        return m;
+    }
+
+    void Past()
+    {
+        uint32_t enclosed = 0;
+        const ChunkMask ring = Ring(true, false);
+        const ChunkMask past = PastFrontier(ring, enclosed);
+        Check(enclosed == 81 && past.beyond, "a closed ring of impassable chunks encloses its 9 x 9 passable chunks");
+        Check(!past.At(605, 605) && !past.At(601, 609) && past.At(600, 605) && past.At(620, 605) && past.At(0, 0) && past.At(-5, 2000),
+              "inside it: not past; the ring, all around it and the world beyond: past the frontier");
+        const ChunkMask cut = PastFrontier(Ring(false, false), enclosed);
+        Check(enclosed == 81 && !cut.At(601, 601) && cut.At(600, 600), "its corners left out: a corner touch still closes the way (the client walls each side)");
+        const ChunkMask open = PastFrontier(Ring(true, true), enclosed);
+        Check(enclosed == 0 && !open.beyond && open == Ring(true, true) && !open.At(620, 605),
+              "a gap in the ring: nothing enclosed, only the impassable chunks past the frontier (as before)");
+        Check(PastFrontier(ChunkMask{}, enclosed).Empty() && enclosed == 0, "no impassable chunk: nothing past");
+
+        // The distance from what lies past: positive inside the ring only.
+        const int32_t r = SearchCells(Params{});
+        const float mid = Corner(605) + 16.0f;
+        Check(Near(ChunkDistance(past, mid, mid, r), Corner(605) + 16.0f - Corner(601)), "the ring's middle: inside, to the ring's inner side");
+        Check(ChunkDistance(past, Corner(615), mid, r) < -100.0f, "150 yards outside the ring: past the frontier (it was inside before)");
+        Check(ChunkDistance(past, Corner(100), Corner(900), r) <= -r * kChunkYards + 1.0e-3f, "far from the ring: past, as deep as the search");
+
+        // The window of the native field around a camera inside: the cells around the ring set, as the mask says.
+        const NativeField nf = NativeFieldAt(past, mid, mid, kFallbackFar, r);
+        bool same = true;
+        for (int32_t b = nf.v0; b < nf.v0 + static_cast<int32_t>(nf.height) && same; b += 3)
+            for (int32_t a = nf.u0; a < nf.u0 + static_cast<int32_t>(nf.width) && same; a += 5)
+                same = nf.At(a, b) == past.At(a, b);
+        Check(same && nf.At(nf.u0, nf.v0), "the native window: every cell as the mask (all around the ring past the frontier)");
+        Check(nf.Sample(0, 0) < 0.0f && nf.Sample(kNativeFieldSide / 2, kNativeFieldSide / 2) > 0.0f, "its samples: past at its corner, inside at its middle");
+
+        // A footprint (a VFOG's) over the cells past the frontier.
+        Check(!AnyPast(past, Corner(603), Corner(603), Corner(607), Corner(607)), "a box inside the ring: nothing past under it");
+        Check(AnyPast(past, Corner(608), Corner(603), Corner(612), Corner(607)), "a box across the ring: past");
+        Check(AnyPast(past, Corner(700), Corner(700), Corner(701), Corner(701)), "a box far outside: past (beyond the ring's bounds)");
+        Check(!AnyPast(open, Corner(700), Corner(700), Corner(701), Corner(701)) && AnyPast(open, Corner(599), Corner(604), Corner(600), Corner(605)),
+              "an open ring: only its chunks");
+        Check(!AnyPast(ChunkMask{}, 0.0f, 0.0f, 1.0e4f, 1.0e4f), "no mask: nothing");
+    }
+
+    void Floors()
+    {
+        Check(ChunkFloor(10.0f, 15.0f) == 15.0f && ChunkFloor(10.0f, 5.0f) == 10.0f && ChunkFloor(10.0f, std::nanf("")) == 10.0f,
+              "a chunk's floor: the liquid's top when above the ground, else the ground");
+        HeightGrid g;
+        Check(g.At(0.0f, 0.0f, -7.0f) == -7.0f, "no floor known: the fallback");
+        Check(g.Set(600, 600, 40.0f) && !g.Set(600, 600, 40.0f) && g.Set(600, 600, 50.0f) && g.keys.size() == 1, "a cell set, again the same, then another");
+        Check(!g.Set(-1, 0, 5.0f) && !g.Set(0, 0, std::nanf("")), "outside the world or not a number: refused");
+        g.Set(601, 600, 70.0f);
+        const float cx = Corner(600) + kChunkYards * 0.5f, cy = Corner(600) + kChunkYards * 0.5f;
+        Check(Near(g.At(cx, cy, 0.0f), 50.0f), "at a cell's centre: its floor");
+        Check(Near(g.At(cx + kChunkYards * 0.5f, cy, 0.0f), 60.0f), "halfway to the next cell: between them");
+        Check(Near(g.At(cx + kChunkYards * 0.25f, cy + kChunkYards * 0.4f, 0.0f), 55.0f), "the unknown cells around left out (the weights made whole)");
+        Check(g.At(Corner(100), Corner(100), -3.0f) == -3.0f, "far from every known cell: the fallback");
+        const std::vector<uint32_t> block = HeightBlock(g, g.keys.data(), g.keys.size());
+        float h0 = 0.0f;
+        std::memcpy(&h0, &block[5], 4);
+        Check(block.size() == 8 && block[0] == 2 && block[1] == 0 && block[4] == 600u * kWorldChunks + 600u && h0 == 50.0f,
+              "the floors' block: the count, then (cell, floor) as vfog_heights reads them");
+        std::vector<uint32_t> many(2000, 600u * kWorldChunks + 600u);
+        Check(HeightBlock(g, many.data(), many.size())[0] == kHeightsPerBlock && HeightBlock(g, many.data(), many.size()).size() * 4 <= WXL_GX_NATIVE_MAX_PARAM_BYTES,
+              "a block holds at most kHeightsPerBlock cells, under the pass's 4 KiB");
+
+        // The density over the floor, the lift past the frontier.
+        const Params p;
+        Check(Density(p, 100.0f, 60.0f, 0.0f, false) == Density(p, 100.0f, 60.0f), "no lift: over the sea level as before");
+        Check(Density(p, 100.0f, 40.0f, 50.0f, true) == 0.0f, "inside, under the floor (the ground, a liquid's surface): nothing");
+        Check(Near(Density(p, 100.0f, 70.0f, 50.0f, true), Density(p, 100.0f, 20.0f + p.seaLevel), 1.0e-6f), "inside, over the floor: as high over it");
+        Check(Density(p, 100.0f, 50.0f + p.fullHeight + p.fadeHeight + 10.0f, 50.0f, true) == 0.0f, "inside, above the wall's top: nothing");
+        Check(Near(Density(p, -5.0f, 5000.0f, 50.0f, true), p.density, 1.0e-6f) && Near(Density(p, -5.0f, -200.0f, 50.0f, true), p.density, 1.0e-6f),
+              "past the frontier: whole at every height, under the floor too");
+        Check(Near(Density(p, 0.0f, 5000.0f, 50.0f, true), p.density, 1.0e-6f) && Density(p, kLiftStart + 1.0f, 5000.0f, 50.0f, true) == 0.0f,
+              "the lift: whole on the frontier, none a chunk inside it");
+
+        // The floor in the texture's second channel.
+        float worst = 0.0f;
+        for (float h = -3000.0f; h <= 3000.0f; h += 7.3f)
+            worst = std::fmax(worst, std::fabs(DecodeFloor(EncodeFloor(h)) - h));
+        Check(worst <= 0.07f, "the floor's coding: within a fifteenth of a yard");
+        Field f;
+        f.width = f.height = 2;
+        f.values = {10.0f, -10.0f, 0.0f, 5.0f};
+        f.floors = {100.0f, 200.0f, -50.0f, 0.0f};
+        const std::vector<uint32_t> texels = Texels(f, 0.0f);
+        Check(texels.size() == 4 && (texels[1] & 0xFFFFu) == Encode(-10.0f) && (texels[1] >> 16) == EncodeFloor(200.0f), "a texel: the distance low, the floor high");
+        f.floors.clear();
+        Check((Texels(f, 33.0f)[2] >> 16) == EncodeFloor(33.0f), "no floors: the fallback in every texel");
+    }
+
+    void Outside()
+    {
+        // The ring, floors at 50 yards; the camera inside, 53 yards from the ring's inner side, 60 yards high.
+        uint32_t enclosed = 0;
+        const ChunkMask past = PastFrontier(Ring(true, false), enclosed);
+        // The wall low, as a style lays it (tale: 32 yards whole, 78 more to fade).
+        Params p;
+        p.fullHeight = 30.0f;
+        p.fadeHeight = 50.0f;
+        Field f = BakeChunks(past, BakeMargin(p), 8.0f, 1024, SearchCells(p));
+        HeightGrid g;
+        for (int32_t a = 590; a <= 620; ++a)
+            for (int32_t b = 590; b <= 620; ++b)
+                g.Set(a, b, 50.0f);
+        f.floors.resize(f.values.size());
+        for (uint32_t j = 0; j < f.height; ++j)
+            for (uint32_t i = 0; i < f.width; ++i)
+                f.floors[static_cast<size_t>(j) * f.width + i] = g.At(f.x0 + i * f.step, f.y0 + j * f.step, 0.0f);
+        const float cam[3] = {Corner(609) - 20.0f, Corner(605) + 16.0f, 60.0f};
+        // Up steeply over the ring (the sky past it): above the wall's top inside, past the frontier it is whole.
+        const float n = std::sqrt(1.0f + 1.5f * 1.5f);
+        const float up[3] = {1.0f / n, 0.0f, 1.5f / n};
+        Field flat = f;
+        flat.lift = false;
+        f.lift = true;
+        const March lifted = MarchRay(f, p, cam, up, 1.0e9f, 0.5f);
+        const March plain = MarchRay(flat, p, cam, up, 1.0e9f, 0.5f);
+        Check(lifted.depth > kOpaqueDepth * 0.9f, "looking up over the ring: the sky past the frontier is hidden");
+        Check(plain.depth < lifted.depth, "the wall's height alone leaves it seen");
+        // Toward the other side of the ring, level: the outside never shows.
+        const float east[3] = {1.0f, 0.0f, 0.0f};
+        Check(MarchRay(f, p, cam, east, 1.0e9f, 0.5f).depth > kOpaqueDepth * 0.9f, "looking out level: hidden");
+
+        // The twin reads the floors as vfog_inject does.
+        volumetric::Params params;
+        params.rows[23][0] = p.inside, params.rows[23][1] = p.outside, params.rows[23][2] = p.density, params.rows[23][3] = 0.0f;
+        params.rows[24][0] = p.fullHeight, params.rows[24][1] = p.fadeHeight;
+        params.rows[33][2] = -1.0f;
+        params.field = &f;
+        params.floors = &g;
+        const float under[3] = {Corner(608), Corner(605), 45.0f}, over[3] = {Corner(608), Corner(605), 55.0f};
+        const float high[3] = {Corner(610) + 10.0f, Corner(605), 2000.0f}, outside[3] = {Corner(640), Corner(605), 3000.0f};
+        Check(volumetric::PlainDensity(params, under) == 0.0f && volumetric::PlainDensity(params, over) > 0.0f, "the twin: nothing under the floor, the wall over it");
+        Check(Near(volumetric::PlainDensity(params, high), p.density, 1.0e-6f) && Near(volumetric::PlainDensity(params, outside), p.density, 1.0e-6f),
+              "the twin: past the frontier, whole at every height, far outside too");
+        Check(volumetric::WallBand(params, high) == 1.0f && volumetric::WallBand(params, under) == 0.0f, "the twin's band: past at every height, none under the floor");
+    }
 }
 
 int main()
@@ -214,5 +378,8 @@ int main()
     Distances();
     Baked();
     Native();
+    Past();
+    Floors();
+    Outside();
     return Result();
 }

@@ -147,9 +147,7 @@ int main()
     shape.circles.push_back({0.0f, 0.0f, 500.0f});
     const wall::Params p;
     const wall::Field field = wall::Bake(shape, wall::BakeMargin(p), 8.0f, 1024);
-    std::vector<uint16_t> texels(field.values.size());
-    for (size_t i = 0; i < texels.size(); ++i)
-        texels[i] = wall::Encode(field.values[i]);
+    const std::vector<uint32_t> texels = wall::Texels(field, p.seaLevel);
     const float camera[3] = {300.0f, 0.0f, 50.0f};
     const float z = 40.0f;   // the left half's scene: 40 yards ahead, before the band (it starts 50 yards on)
     IDirect3DTexture9* depth = DepthOf(dev, z);
@@ -219,6 +217,38 @@ int main()
     dev->EndScene();
     Check(ReadPixel(dev, nx, sy, rgb) && rgb[1] > 0.99f && rgb[0] < 0.01f, "the veil at 1 covers even a scene nearer than the band");
     row(27, 0.0f, 0.0f, 0.0f, 0.0f);
+
+    // The "chunks" frontier's floors and lift: the wall low (30 yards whole, 50 to fade) over a floor 20 yards high, and whole
+    // at every height past the frontier. A ray up steeply (the top row's sky) meets the frontier 200 yards on, high above the
+    // wall's top: hidden all the same, as the processor marches it; the scene nearer than the band is left as it is.
+    {
+        wall::Params low = p;
+        low.fullHeight = 30.0f;
+        low.fadeHeight = 50.0f;
+        wall::Field lifted = field;
+        lifted.lift = true;
+        lifted.floors.assign(lifted.values.size(), 20.0f);
+        const std::vector<uint32_t> liftedTexels = wall::Texels(lifted, low.seaLevel);
+        row(24, low.fullHeight, low.fadeHeight, wall::LeastStep(low), 0.0f);
+        row(27, 0.0f, 1.0f, 2.0f * wall::kFloorSpan, -wall::kFloorSpan);
+        dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF000000, 1.0f, 0);
+        dev->BeginScene();
+        const bool liftDrawn = gpu.Draw(dev, depth, pass, liftedTexels, lifted.width, lifted.height, 2, false, &error);
+        dev->EndScene();
+        const UINT ty = 2;
+        const wall::March up = Expected(lifted, low, camera, sx, ty, 0.0f);
+        wall::Field flat = lifted;
+        flat.lift = false;
+        const wall::March upFlat = Expected(flat, low, camera, sx, ty, 0.0f);
+        const float wantUp = 1.0f - std::exp(-up.depth);
+        Check(liftDrawn && ReadPixel(dev, sx, ty, rgb) && std::fabs(rgb[1] - wantUp) < 0.02f && rgb[1] > 0.95f,
+              "with the lift, the sky high over the frontier is hidden, as the march gives it");
+        std::printf("     lifted sky pixel green %.3f, expected %.3f (without the lift %.3f)\n", rgb[1], wantUp, 1.0f - std::exp(-upFlat.depth));
+        Check(upFlat.depth < up.depth, "without the lift the wall's height leaves it seen");
+        Check(ReadPixel(dev, nx, sy, rgb) && rgb[1] < 0.01f, "the scene nearer than the band is still left as it is");
+        row(24, p.fullHeight, p.fadeHeight, wall::LeastStep(p), 0.0f);
+        row(27, 0.0f, 0.0f, 0.0f, 0.0f);
+    }
 
     double ms = 0.0;
     bool timed = false;

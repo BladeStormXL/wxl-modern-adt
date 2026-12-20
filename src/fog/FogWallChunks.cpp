@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace wxl_modern_adt::fog::wall
 {
@@ -78,10 +79,137 @@ namespace wxl_modern_adt::fog::wall
 
     bool ChunkMask::At(int32_t u, int32_t v) const
     {
-        if (!count || u < 0 || v < 0 || u >= kWorldChunks || v >= kWorldChunks)
+        if (!count)
             return false;
+        if (u < box[0] || v < box[1] || u > box[2] || v > box[3])
+            return beyond;
         const size_t i = static_cast<size_t>(v) * kWorldChunks + static_cast<size_t>(u);
         return (bits[i >> 6] >> (i & 63u)) & 1ull;
+    }
+
+    ChunkMask PastFrontier(const ChunkMask& impassable, uint32_t& enclosed)
+    {
+        enclosed = 0;
+        if (impassable.Empty())
+            return impassable;
+        // The impassable chunks' bounds and a cell more each way: its border is passable and joined around them.
+        const int32_t u0 = impassable.box[0] - 1, v0 = impassable.box[1] - 1;
+        const int32_t w = impassable.box[2] - impassable.box[0] + 3, h = impassable.box[3] - impassable.box[1] + 3;
+        std::vector<uint8_t> reached(static_cast<size_t>(w) * h, 0);
+        std::vector<int32_t> stack;
+        auto push = [&](int32_t a, int32_t b) {
+            if (a < 0 || b < 0 || a >= w || b >= h)
+                return;
+            uint8_t& r = reached[static_cast<size_t>(b) * w + a];
+            if (r || impassable.At(u0 + a, v0 + b))
+                return;
+            r = 1;
+            stack.push_back(b * w + a);
+        };
+        for (int32_t a = 0; a < w; ++a)
+            push(a, 0), push(a, h - 1);
+        for (int32_t b = 1; b < h - 1; ++b)
+            push(0, b), push(w - 1, b);
+        while (!stack.empty()) {
+            const int32_t at = stack.back();
+            stack.pop_back();
+            const int32_t a = at % w, b = at / w;
+            push(a + 1, b), push(a - 1, b), push(a, b + 1), push(a, b - 1);
+        }
+        ChunkMask past;
+        for (int32_t b = 0; b < h; ++b)
+            for (int32_t a = 0; a < w; ++a) {
+                const int32_t u = u0 + a, v = v0 + b;
+                if (impassable.At(u, v) || reached[static_cast<size_t>(b) * w + a])
+                    past.Set(u, v);
+                else
+                    ++enclosed;
+            }
+        if (!enclosed)
+            return impassable;
+        past.beyond = true;
+        return past;
+    }
+
+    bool AnyPast(const ChunkMask& past, float x0, float y0, float x1, float y1)
+    {
+        if (past.Empty())
+            return false;
+        const int32_t a0 = CellOf(std::min(x0, x1)), a1 = CellOf(std::max(x0, x1));
+        const int32_t b0 = CellOf(std::min(y0, y1)), b1 = CellOf(std::max(y0, y1));
+        // Wholly outside the box: `beyond`; else the cells inside it, and `beyond` when it reaches out of it.
+        if (past.beyond && (a0 < past.box[0] || b0 < past.box[1] || a1 > past.box[2] || b1 > past.box[3]))
+            return true;
+        for (int32_t b = std::max(b0, past.box[1]); b <= std::min(b1, past.box[3]); ++b)
+            for (int32_t a = std::max(a0, past.box[0]); a <= std::min(a1, past.box[2]); ++a)
+                if (past.At(a, b))
+                    return true;
+        return false;
+    }
+
+    bool HeightGrid::Set(int32_t u, int32_t v, float height)
+    {
+        if (u < 0 || v < 0 || u >= kWorldChunks || v >= kWorldChunks || !(height == height))
+            return false;
+        if (cells.empty())
+            cells.assign(static_cast<size_t>(kWorldChunks) * kWorldChunks, std::numeric_limits<float>::quiet_NaN());
+        const uint32_t key = static_cast<uint32_t>(v) * kWorldChunks + static_cast<uint32_t>(u);
+        float& at = cells[key];
+        if (at == height)
+            return false;
+        if (!(at == at))
+            keys.push_back(key);
+        at = height;
+        return true;
+    }
+
+    bool HeightGrid::Known(int32_t u, int32_t v) const
+    {
+        if (cells.empty() || u < 0 || v < 0 || u >= kWorldChunks || v >= kWorldChunks)
+            return false;
+        const float h = cells[static_cast<size_t>(v) * kWorldChunks + static_cast<size_t>(u)];
+        return h == h;
+    }
+
+    float HeightGrid::Cell(int32_t u, int32_t v) const
+    {
+        return Known(u, v) ? cells[static_cast<size_t>(v) * kWorldChunks + static_cast<size_t>(u)] : std::numeric_limits<float>::quiet_NaN();
+    }
+
+    float HeightGrid::At(float x, float y, float fallback) const
+    {
+        if (cells.empty())
+            return fallback;
+        // Between the four cell centres around the point (shaders/native/volumetric.hlsli FloorAt, the same).
+        const float cu = (x + kHalfWorld) / kChunkYards - 0.5f, cv = (y + kHalfWorld) / kChunkYards - 0.5f;
+        const int32_t u = static_cast<int32_t>(std::floor(cu)), v = static_cast<int32_t>(std::floor(cv));
+        const float tu = cu - static_cast<float>(u), tv = cv - static_cast<float>(v);
+        float sum = 0.0f, weight = 0.0f;
+        auto take = [&](int32_t a, int32_t b, float w) {
+            if (w > 0.0f && Known(a, b)) {
+                sum += w * cells[static_cast<size_t>(b) * kWorldChunks + static_cast<size_t>(a)];
+                weight += w;
+            }
+        };
+        take(u, v, (1.0f - tu) * (1.0f - tv));
+        take(u + 1, v, tu * (1.0f - tv));
+        take(u, v + 1, (1.0f - tu) * tv);
+        take(u + 1, v + 1, tu * tv);
+        return weight > 1.0e-6f ? sum / weight : fallback;
+    }
+
+    std::vector<uint32_t> HeightBlock(const HeightGrid& grid, const uint32_t* keys, size_t count)
+    {
+        count = std::min<size_t>(count, kHeightsPerBlock);
+        std::vector<uint32_t> out(4 + 2 * count, 0u);
+        out[0] = static_cast<uint32_t>(count);
+        for (size_t k = 0; k < count; ++k) {
+            const uint32_t key = keys[k];
+            const float h = key < grid.cells.size() ? grid.cells[key] : 0.0f;
+            out[4 + 2 * k] = key;
+            std::memcpy(&out[5 + 2 * k], &h, sizeof h);
+        }
+        return out;
     }
 
     int32_t CellOf(float coordinate) { return static_cast<int32_t>(std::floor((coordinate + kHalfWorld) / kChunkYards)); }
@@ -102,6 +230,8 @@ namespace wxl_modern_adt::fog::wall
         Field f;
         if (mask.Empty() || maxSamples < 2)
             return f;
+        // Past the field's edge it is read clamped (Field::At): with `beyond`, its edge lies past the frontier, so all
+        // around is too.
         const float box[4] = {-kHalfWorld + mask.box[0] * kChunkYards - margin, -kHalfWorld + mask.box[1] * kChunkYards - margin,
                               -kHalfWorld + (mask.box[2] + 1) * kChunkYards + margin, -kHalfWorld + (mask.box[3] + 1) * kChunkYards + margin};
         const float extent = std::max(box[2] - box[0], box[3] - box[1]);
@@ -194,8 +324,11 @@ namespace wxl_modern_adt::fog::wall
         f.words.assign((static_cast<size_t>(f.width) * f.height + 31) / 32, 0u);
         if (mask.Empty())
             return f;
-        const int32_t a0 = std::max(0, mask.box[0] - f.u0), b0 = std::max(0, mask.box[1] - f.v0);
-        const int32_t a1 = std::min(static_cast<int32_t>(f.width) - 1, mask.box[2] - f.u0), b1 = std::min(static_cast<int32_t>(f.height) - 1, mask.box[3] - f.v0);
+        // The window's cells under the mask's box, or all of them when what lies around the box is set too.
+        int32_t a0 = std::max(0, mask.box[0] - f.u0), b0 = std::max(0, mask.box[1] - f.v0);
+        int32_t a1 = std::min(static_cast<int32_t>(f.width) - 1, mask.box[2] - f.u0), b1 = std::min(static_cast<int32_t>(f.height) - 1, mask.box[3] - f.v0);
+        if (mask.beyond)
+            a0 = b0 = 0, a1 = static_cast<int32_t>(f.width) - 1, b1 = static_cast<int32_t>(f.height) - 1;
         for (int32_t b = b0; b <= b1; ++b)
             for (int32_t a = a0; a <= a1; ++a)
                 if (mask.At(f.u0 + a, f.v0 + b)) {

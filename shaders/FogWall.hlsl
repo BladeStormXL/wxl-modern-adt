@@ -13,7 +13,9 @@
 // scale, decode bias); c23 (inside, outside, density, reach); c24 (full height, fade height, least step, 1: the record's
 // colour, 0: c25's); c25 the colour without a record; c26 (jitter offset, the debug view: 1 magenta, 2 the march's numbers,
 // the pixel's offset: the probe draws one screen pixel into a 1x1 target); c27 (the veil: a uniform fog over everything, 0..1,
-// after a jump of the camera out of the wall; 0, 0, 0). Samplers: 0 the depth (point), 1 the field (linear, clamped).
+// after a jump of the camera out of the wall; 1: the floors of the "chunks" frontier, the field's second channel, and the
+// fog whole past the frontier at every height, 0: over the sea level, the rays going down stopped on it; the floor's decode
+// scale and bias). Samplers: 0 the depth (point), 1 the field (linear, clamped: G16R16, r the distance, g the floor).
 
 #if VERTEX
 
@@ -47,17 +49,28 @@ float4 Veil : register(c27);
 sampler2D Depth : register(s0);
 sampler2D Field : register(s1);
 
-float Distance(float2 xy)
+float2 Sample(float2 xy)
 {
     float2 uv = ((xy - FieldMap.xy) * FieldMap.zw + 0.5) * FieldSize.xy;
-    return tex2Dlod(Field, float4(uv, 0.0, 0.0)).r * FieldSize.z + FieldSize.w;
+    return tex2Dlod(Field, float4(uv, 0.0, 0.0)).rg;
 }
 
-/// FogWallShape.cpp Density.
-float Density(float s, float z)
+float Distance(float2 xy)
 {
+    return Sample(xy).r * FieldSize.z + FieldSize.w;
+}
+
+/// FogWallShape.cpp Density: over the sea level (c20.w); with the floors (c27.y, the "chunks" frontier) over the field's
+/// second channel, nothing under it, whole at every height from 33.3 yards inside the frontier to it (kLiftStart).
+float Density(float2 xy, float z)
+{
+    float2 f = Sample(xy);
+    float s = f.r * FieldSize.z + FieldSize.w;
     float o = smoothstep(Band.x, -Band.y, s);
-    float h = 1.0 - smoothstep(Height.x, Height.x + Height.y, z - Camera.w);
+    float floorZ = Veil.y > 0.5 ? f.g * Veil.z + Veil.w : Camera.w;
+    float h = 1.0 - smoothstep(Height.x, Height.x + Height.y, z - floorZ);
+    if (Veil.y > 0.5)
+        h = max(z >= floorZ ? h : 0.0, smoothstep(33.333332, 0.0, s));
     return Band.z * o * h;
 }
 
@@ -79,7 +92,7 @@ float4 main(float2 vpos : VPOS) : COLOR0
     float end = Band.w;
     if (d < 0.99999)
         end = min(end, DepthRange.z / (d - DepthRange.w) * k);
-    if (dir.z < -1.0e-4 && Camera.z > Camera.w)
+    if (Veil.y < 0.5 && dir.z < -1.0e-4 && Camera.z > Camera.w)
         end = min(end, (Camera.z - Camera.w) / -dir.z);
     float flat = max(length(dir.xy), 1.0e-3);
     float least = Height.z;
@@ -103,7 +116,7 @@ float4 main(float2 vpos : VPOS) : COLOR0
             float seg = min(step, end - t);
             float at = t + seg * jitter;
             float3 p = Camera.xyz + dir * at;
-            float a = Density(Distance(p.xy), p.z) * seg;
+            float a = Density(p.xy, p.z) * seg;
             float lit = exp(-depth) * (1.0 - exp(-a));
             weighted += lit * at;
             weight += lit;

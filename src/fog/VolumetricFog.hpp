@@ -13,6 +13,7 @@
 #pragma once
 
 #include "fog/FarClip.hpp"
+#include "fog/FogWallChunks.hpp"
 #include "fog/FogWallShape.hpp"
 #include "fog/RetailFogPixel.hpp"
 
@@ -44,7 +45,7 @@ namespace wxl_modern_adt::fog::volumetric
     inline constexpr uint32_t kNoiseSize = 64;
 
     /// The volumes' numbers (WXL_GX_NATIVE_VOLUME of the extension).
-    enum Volume : uint32_t { kNoise = 1, kMediaEven = 2, kMediaOdd = 3, kIntegrated = 4, kField = 5 };
+    enum Volume : uint32_t { kNoise = 1, kMediaEven = 2, kMediaOdd = 3, kIntegrated = 4, kField = 5, kFloors = 6 };
 
     struct Grid
     {
@@ -107,6 +108,8 @@ namespace wxl_modern_adt::fog::volumetric
         uint32_t Bytes() const { return count * 16u; }
         /// The processor's twin only: the field vfog_frontier writes, when the frontier is a field (row 33's circles -1).
         const wall::Field* field = nullptr;
+        /// The processor's twin only: the floors vfog_heights wrote (null: the sea level).
+        const wall::HeightGrid* floors = nullptr;
     };
 
     /// The frontier as a field (the map's impassable chunks, fog/FogWallChunks.hpp NativeField): written by vfog_frontier into
@@ -192,6 +195,9 @@ namespace wxl_modern_adt::fog::volumetric
                                                  "wxl-modern-adt/vfog_apply"};
     /// The frontier's field from the chunks (shaders/native/vfog_frontier.hlsl), before vfog_inject when the frontier is one.
     inline constexpr const char* kFrontierProgram = "wxl-modern-adt/vfog_frontier";
+    /// The fog's floors of the chunks (shaders/native/vfog_heights.hlsl: cells of fog/FogWallChunks.hpp HeightBlock into volume
+    /// kFloors, RG16F, one texel a world cell), before vfog_inject, which reads them as its input 4 when the frontier is a field.
+    inline constexpr const char* kFloorsProgram = "wxl-modern-adt/vfog_heights";
 
     /// One of a frame's passes (noise, inject, integrate, apply), as wxl.gxnative takes it: its flags, groups
     /// (a compute pass's rect), inputs (the volumes) and its parameters: the block (`params`) or
@@ -202,14 +208,17 @@ namespace wxl_modern_adt::fog::volumetric
         const char* name = nullptr;
         uint32_t flags = 0;
         int32_t rect[4] = {};
-        WXL_GxNativeInput inputs[4] = {};
+        WXL_GxNativeInput inputs[5] = {};
         uint32_t inputCount = 0;
         bool params = false;
         bool fieldParams = false;    ///< its parameters are the field's block (vfog_frontier), not `params`
+        uint32_t floorBlock = 0;     ///< 1 + k: its parameters are the k-th block of floors (vfog_heights), not `params`
     };
-    /// The passes of a frame. Their count. `field` (null: none): vfog_frontier first writes it, vfog_inject reads it.
-    inline constexpr uint32_t kMaxPasses = 5;
-    uint32_t Describe(const Grid& grid, bool odd, Pass (&out)[kMaxPasses], const FieldFrontier* field = nullptr);
+    /// The passes of a frame. Their count. `field` (null: none): vfog_frontier first writes it, vfog_inject reads it and the
+    /// floors' volume; `floorPasses` vfog_heights passes before them (blocks of floors to write this frame, with a field).
+    inline constexpr uint32_t kMaxFloorPasses = 2;
+    inline constexpr uint32_t kMaxPasses = 5 + kMaxFloorPasses;
+    uint32_t Describe(const Grid& grid, bool odd, Pass (&out)[kMaxPasses], const FieldFrontier* field = nullptr, uint32_t floorPasses = 0);
 
     // --- The processor's twin of the plain wall (noise 0, light 0, no history, no veil) and of the other sources (their noise
     // strengths 0, no record), for the tests ---

@@ -52,6 +52,9 @@
 //   42     wall upper crest colour (r, g, b), mix (0: uniform vertical colour)
 //   43..   the frontier: the circles (x, y, radius, 0), then each polygon: a row (points, 0, 0, 0) and its points two
 //          by row (x0, y0, x1, y1); or, the field of the chunks, one row (x0, y0, 1 / step, side); then the VFOG (8 rows each, vfog_inject_sources.hlsli SourceMedia) and the liquid fogs (3 each)
+//
+// With the field of the chunks, the wall stands on the chunks' floors (FloorAt: the ground, or a liquid's surface above
+// it) instead of the sea level, and is whole at every height from a chunk inside the frontier on (vfog_inject_density.hlsli).
 
 #include "native_frame.hlsli"
 
@@ -178,6 +181,33 @@ float FieldDistance(float2 p)
     const float a = vk::RawBufferLoad<float>(at + 4u * k, 4), b = vk::RawBufferLoad<float>(at + 4u * (k + 1u), 4);
     const float d = vk::RawBufferLoad<float>(at + 4u * (k + side), 4), e = vk::RawBufferLoad<float>(at + 4u * (k + side + 1u), 4);
     return lerp(lerp(a, b, t.x), lerp(d, e, t.x), t.y);
+}
+
+/// The fog's floor at p with the field of the chunks: vfog_heights' volume (vfog_inject's input 4, volume 6, by address:
+/// a texel a world cell of 33.3 yards, two halves, the floor and 1 when known), bilinear between the centres of the cells
+/// known, their weights made whole again (fog/FogWallChunks.cpp HeightGrid::At); none known, or no volume: `fallback`.
+float FloorAt(float2 p, float fallback)
+{
+    const uint64_t at = g_push.buffers[4];
+    if (at == 0) {
+        return fallback;
+    }
+    const float2 c = (p + 17066.666) / 33.333332 - 0.5;
+    const int2 i = int2(floor(c));
+    const float2 t = c - float2(i);
+    float sum = 0.0, weight = 0.0;
+    [unroll] for (uint k = 0; k < 4u; ++k) {
+        const int2 q = i + int2(k & 1u, k >> 1);
+        const float w = ((k & 1u) ? t.x : 1.0 - t.x) * ((k & 2u) ? t.y : 1.0 - t.y);
+        if (w > 0.0 && all(q >= 0) && all(q < 1024)) {
+            const uint v = vk::RawBufferLoad<uint>(at + 4u * uint(q.x + 1024 * q.y), 4);
+            if (f16tof32(v >> 16) > 0.5) {
+                sum += w * f16tof32(v & 0xFFFFu);
+                weight += w;
+            }
+        }
+    }
+    return weight > 1.0e-6 ? sum / weight : fallback;
 }
 
 float FrontierDistance(float2 p, float4 counts)

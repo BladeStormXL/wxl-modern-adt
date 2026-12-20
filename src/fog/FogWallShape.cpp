@@ -71,6 +71,29 @@ namespace wxl_modern_adt::fog::wall
         return best;
     }
 
+    namespace
+    {
+        float Bilinear(const std::vector<float>& values, uint32_t width, uint32_t height, float fx, float fy)
+        {
+            fx = std::clamp(fx, 0.0f, static_cast<float>(width - 1));
+            fy = std::clamp(fy, 0.0f, static_cast<float>(height - 1));
+            const uint32_t i = std::min(static_cast<uint32_t>(fx), width > 1 ? width - 2 : 0u);
+            const uint32_t j = std::min(static_cast<uint32_t>(fy), height > 1 ? height - 2 : 0u);
+            const float u = width > 1 ? fx - static_cast<float>(i) : 0.0f, v = height > 1 ? fy - static_cast<float>(j) : 0.0f;
+            const uint32_t i1 = width > 1 ? i + 1 : i, j1 = height > 1 ? j + 1 : j;
+            const float a = values[j * width + i], b = values[j * width + i1];
+            const float c = values[j1 * width + i], d = values[j1 * width + i1];
+            return (a * (1.0f - u) + b * u) * (1.0f - v) + (c * (1.0f - u) + d * u) * v;
+        }
+    }
+
+    float Field::FloorAt(float x, float y, float fallback) const
+    {
+        if (floors.empty() || floors.size() != values.size())
+            return fallback;
+        return Bilinear(floors, width, height, (x - x0) / step, (y - y0) / step);
+    }
+
     float Field::At(float x, float y) const
     {
         if (values.empty())
@@ -114,12 +137,33 @@ namespace wxl_modern_adt::fog::wall
 
     float Decode(uint16_t value) { return static_cast<float>(value) / 65535.0f * (2.0f * kSpan) - kSpan; }
 
+    uint16_t EncodeFloor(float height)
+    {
+        const float u = std::clamp((height + kFloorSpan) / (2.0f * kFloorSpan), 0.0f, 1.0f);
+        return static_cast<uint16_t>(std::lround(u * 65535.0f));
+    }
+
+    float DecodeFloor(uint16_t value) { return static_cast<float>(value) / 65535.0f * (2.0f * kFloorSpan) - kFloorSpan; }
+
+    std::vector<uint32_t> Texels(const Field& field, float fallback)
+    {
+        std::vector<uint32_t> out(field.values.size());
+        const bool floors = field.floors.size() == field.values.size();
+        for (size_t i = 0; i < out.size(); ++i)
+            out[i] = static_cast<uint32_t>(Encode(field.values[i])) | (static_cast<uint32_t>(EncodeFloor(floors ? field.floors[i] : fallback)) << 16);
+        return out;
+    }
+
     float LeastStep(const Params& p) { return std::max((p.inside + p.outside) * 0.125f, 1.0f); }
 
-    float Density(const Params& p, float distance, float z)
+    float Density(const Params& p, float distance, float z) { return Density(p, distance, z, p.seaLevel, false); }
+
+    float Density(const Params& p, float distance, float z, float floor, bool lift)
     {
         const float o = Smoothstep(p.inside, -p.outside, distance);
-        const float h = 1.0f - Smoothstep(p.fullHeight, p.fullHeight + p.fadeHeight, z - p.seaLevel);
+        float h = 1.0f - Smoothstep(p.fullHeight, p.fullHeight + p.fadeHeight, z - floor);
+        if (lift)
+            h = std::max(z >= floor ? h : 0.0f, Smoothstep(kLiftStart, 0.0f, distance));
         return p.density * o * h;
     }
 
@@ -127,7 +171,9 @@ namespace wxl_modern_adt::fog::wall
     {
         March m;
         float end = std::min(length, p.reach);
-        if (dir[2] < -1.0e-4f && camera[2] > p.seaLevel)
+        // Over the sea level, a ray going down stops on it (the water writes no depth); with the floors, the density is
+        // nothing under them instead.
+        if (!field.lift && dir[2] < -1.0e-4f && camera[2] > p.seaLevel)
             end = std::min(end, (camera[2] - p.seaLevel) / -dir[2]);
         const float flat = std::max(std::sqrt(dir[0] * dir[0] + dir[1] * dir[1]), 1.0e-3f);
         const float least = LeastStep(p);
@@ -147,7 +193,8 @@ namespace wxl_modern_adt::fog::wall
                 step = std::max(least, t * 0.08f);
                 const float seg = std::min(step, end - t);
                 const float at = t + seg * jitter;
-                const float a = Density(p, field.At(camera[0] + dir[0] * at, camera[1] + dir[1] * at), camera[2] + dir[2] * at) * seg;
+                const float px = camera[0] + dir[0] * at, py = camera[1] + dir[1] * at;
+                const float a = Density(p, field.At(px, py), camera[2] + dir[2] * at, field.FloorAt(px, py, p.seaLevel), field.lift) * seg;
                 const float lit = std::exp(-m.depth) * (1.0f - std::exp(-a));
                 weighted += lit * at;
                 weight += lit;

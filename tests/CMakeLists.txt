@@ -298,6 +298,7 @@ wxl_add_unit_test(wxl-modern-adt-fog-wall-chunks SOURCES FogWallChunksTest.cpp $
 # density and integrated volume against the Direct3D 9 wall's.
 wxl_add_unit_test(wxl-modern-adt-volumetric-fog SOURCES VolumetricFogTest.cpp ${PROJECT_SOURCE_DIR}/src/fog/VolumetricFog.cpp
                   ${PROJECT_SOURCE_DIR}/src/fog/VolumetricFogTwin.cpp ${PROJECT_SOURCE_DIR}/src/fog/FogWallShape.cpp
+                  ${PROJECT_SOURCE_DIR}/src/fog/FogWallChunks.cpp
                   ${PROJECT_SOURCE_DIR}/src/fog/VolumeFogData.cpp
                   INCLUDE ${PROJECT_SOURCE_DIR}/src)
 # The volumetric fogs' data: _fogs.wdt read from a made-up file and, with WXL_FOGS_DIR (a world/maps/2706 folder), from map

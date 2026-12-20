@@ -9,6 +9,7 @@
 #include "fog/FogWallShape.hpp"
 
 #include <cstdint>
+#include <vector>
 
 namespace wxl_modern_adt::fog::wall::detail
 {
@@ -24,6 +25,13 @@ namespace wxl_modern_adt::fog::wall::detail
     /// impassable chunks loaded when it was made.
     extern styles::Frontier g_kind;
     extern ChunkMask g_chunks;
+    /// From the chunks: what lies past the frontier (FogWallChunks.hpp PastFrontier) and the passable chunks it encloses
+    /// (0: the impassable chunks alone), the fog's floors of the chunks loaded so far on the map, and the cells whose floor
+    /// is new since the native wall last took them (it sends them to its heights' volume).
+    extern ChunkMask g_past;
+    extern uint32_t g_enclosed;
+    extern HeightGrid g_heights;
+    extern std::vector<uint32_t> g_heightDirty;
 
     /// The map's frontier made, with the field's texels and the first-draw probe of the Direct3D 9 wall.
     void MakeFrontier(int32_t mapId);
@@ -37,6 +45,9 @@ namespace wxl_modern_adt::fog::wall::detail
     /// Yards the point (x, y) lies inside the frontier (negative: past it): the field's, or from the chunks searched as far
     /// as the wall can be seen from (inside + reach).
     float Inside(float x, float y);
+
+    /// Whether the wall is on with the "chunks" frontier and a cell past it lies under the rectangle (x0, y0, x1, y1).
+    bool PastFrontierIn(float x0, float y0, float x1, float y1);
 
     /// g_params.reach set to the world's far clip `farClip` (fog/FarClip.hpp FarOf); a new reach told in the log under `who`,
     /// at most once a second (the last one told once the second has passed). The field needs no new bake (BakeMargin).
