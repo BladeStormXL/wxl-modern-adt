@@ -230,7 +230,7 @@ int main()
         lifted.floors.assign(lifted.values.size(), 20.0f);
         const std::vector<uint32_t> liftedTexels = wall::Texels(lifted, low.seaLevel);
         row(24, low.fullHeight, low.fadeHeight, wall::LeastStep(low), 0.0f);
-        row(27, 0.0f, 1.0f, 2.0f * wall::kFloorSpan, -wall::kFloorSpan);
+        row(27, 0.0f, wall::kLiftStart, 2.0f * wall::kFloorSpan, -wall::kFloorSpan);
         dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF000000, 1.0f, 0);
         dev->BeginScene();
         const bool liftDrawn = gpu.Draw(dev, depth, pass, liftedTexels, lifted.width, lifted.height, 2, false, &error);

@@ -196,9 +196,23 @@ namespace wxl_modern_adt::fog::volumetric
             p.flags = WXL_GX_NATIVE_COMPUTE;
             p.rect[0] = p.rect[1] = static_cast<int32_t>(Ceil8(field->side));
             p.rect[2] = 1;
-            p.inputs[0] = VolumeInput(kField, WXL_GX_NATIVE_VOLUME_R32F, field->side, field->side, 1, WXL_GX_NATIVE_SAMPLER_STORAGE);
+            p.inputs[0] = VolumeInput(kFieldRaw, WXL_GX_NATIVE_VOLUME_R32F, field->side, field->side, 1, WXL_GX_NATIVE_SAMPLER_STORAGE);
             p.inputCount = 1;
             p.fieldParams = true;
+            // vfog_smooth: the raw field along x into the half way, then along y into the field vfog_inject reads.
+            for (uint32_t axis = 0; axis < 2; ++axis) {
+                Pass& s = out[n++];
+                s.name = kSmoothProgram;
+                s.flags = WXL_GX_NATIVE_COMPUTE;
+                s.rect[0] = s.rect[1] = static_cast<int32_t>(Ceil8(field->side));
+                s.rect[2] = 1;
+                s.inputs[0] = VolumeInput(axis ? kFieldHalf : kFieldRaw, WXL_GX_NATIVE_VOLUME_R32F, field->side, field->side, 1,
+                                          WXL_GX_NATIVE_SAMPLER_STORAGE);
+                s.inputs[1] = VolumeInput(axis ? kField : kFieldHalf, WXL_GX_NATIVE_VOLUME_R32F, field->side, field->side, 1,
+                                          WXL_GX_NATIVE_SAMPLER_STORAGE);
+                s.inputCount = 2;
+                s.smoothAxis = 1 + axis;
+            }
             // vfog_heights: blocks of the chunks' floors into their volume (world cells, kept from frame to frame).
             for (uint32_t k = 0; k < std::min(floorPasses, kMaxFloorPasses); ++k) {
                 Pass& h = out[n++];

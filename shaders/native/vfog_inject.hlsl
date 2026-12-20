@@ -96,13 +96,16 @@ void CsMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane 
         }
     }
     // Where the wall is, for the VFOG that give way to it: none from the band's inner side, wholly 50 yards past it (0 where the
-    // wall cannot reach: CullSources), over the sea level or, with the chunks, over their floor and past the frontier at
-    // every height. The 50 yards is a chosen value.
+    // wall cannot reach: CullSources), over the sea level or, with the chunks, where the wall itself stands (to its top over
+    // the floor, at every height past the frontier: a VFOG above the wall is left whole, not cut into columns). With the
+    // chunks the other sources end at the frontier (SourceClip): the wall stands past it.
     float wallBand = 0.0;
+    float clip = 1.0;
     if (gs_wall != 0u && s_band.z > 0.0) {
         const float sd = FrontierDistance(p.xy, s_counts);
-        if (chunks ? (sd <= 0.0 || p.z >= FloorAt(p.xy, s_band.w)) : p.z >= s_band.w) {
-            wallBand = smoothstep(s_band.x, s_band.x - 50.0, sd);
+        wallBand = WallCover(p, sd);
+        if (chunks) {
+            clip = SourceClip(sd);
         }
     }
     float4 media = float4(0.0, 0.0, 0.0, 0.0);
@@ -174,8 +177,8 @@ void CsMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane 
     if (src.w > 2.5 && sigma > 0.0) {
         media.rgb = float3(sigma, 0.0, 0.0);
     }
-    if (src.w > 0.5 && src.x + src.y > 0.5) {
-        media += SourceMedia(rel, normalize(rel), z, 1.0 / length(ray), noise, plain.w > 0.5, wallBand);
+    if (src.w > 0.5 && src.x + src.y > 0.5 && clip > 0.0) {
+        media += clip * SourceMedia(rel, normalize(rel), z, 1.0 / length(ray), noise, plain.w > 0.5, wallBand);
     }
     // The frame before's media at the same point, when it has some (the history's weight above 0, its volume not new).
     if (before.w > 0.0 && (g_push.fresh & 4u) == 0 && g_push.buffers[2] != 0) {

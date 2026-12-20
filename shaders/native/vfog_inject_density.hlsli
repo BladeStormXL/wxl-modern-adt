@@ -66,8 +66,26 @@ float Noise(float3 p, uint slot, float dist)
 /// Whether the frontier is the field of the chunks (row 33's circles -1): the floors and the lift past the frontier.
 bool ChunksFrontier() { return s_counts.z < -0.5; }
 
-/// Yards inside the frontier from which the fog is whole at every height (fog/FogWallShape.hpp kLiftStart, one chunk).
-static const float kLiftStart = 33.333332;
+/// Yards inside the frontier from which the fog is whole at every height (fog/FogWallShape.hpp kLiftStart, two chunks).
+static const float kLiftStart = 66.666664;
+
+/// How much of the other sources (the map's VFOG, its liquid fogs) the chunks' frontier keeps at `s` yards inside it: all
+/// from kLiftStart in, none past it, where the wall stands whole (the complement of the lift: their sum stays smooth).
+float SourceClip(float s) { return smoothstep(0.0, kLiftStart, s); }
+
+/// Where the wall covers, for the VFOG that give way to it (fog/VolumetricFogTwin.cpp WallBand): with the chunks, the band
+/// times the wall's height over the floor (to its crest's top, the wave's reach included), whole past the frontier; else
+/// the band over the sea's level. The 50 yards is a chosen value.
+float WallCover(float3 p, float s)
+{
+    if (ChunksFrontier()) {
+        const float zAbove = p.z - FloorAt(p.xy, s_band.w);
+        const float top = (s_height.x + s_height.y) * (1.0 + 0.45 * saturate(s_heightWave));
+        const float height = zAbove >= 0.0 ? 1.0 - smoothstep(s_height.x, max(top, s_height.x + 1.0), zAbove) : 0.0;
+        return smoothstep(s_band.x, s_band.x - 50.0, s) * max(height, smoothstep(kLiftStart, 0.0, s));
+    }
+    return p.z >= s_band.w ? smoothstep(s_band.x, s_band.x - 50.0, s) : 0.0;
+}
 
 /// The fog's density per yard at `p` (world), at `dist` yards from the camera; sliceDz/sliceDxy pre-filter the edges
 /// against the froxel slice's vertical/horizontal footprint so flying high never strobes across thin cloud tops. `past`:

@@ -46,9 +46,6 @@ namespace wxl_modern_adt::fog::wall::detail
     /// as the wall can be seen from (inside + reach).
     float Inside(float x, float y);
 
-    /// Whether the wall is on with the "chunks" frontier and a cell past it lies under the rectangle (x0, y0, x1, y1).
-    bool PastFrontierIn(float x0, float y0, float x1, float y1);
-
     /// g_params.reach set to the world's far clip `farClip` (fog/FarClip.hpp FarOf); a new reach told in the log under `who`,
     /// at most once a second (the last one told once the second has passed). The field needs no new bake (BakeMargin).
     void FollowFarClip(float farClip, const char* who);

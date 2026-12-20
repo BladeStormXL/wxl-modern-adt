@@ -5,7 +5,6 @@
 
 #include "draw/ProgramLibrary.hpp"
 #include "fog/VolumeFogData.hpp"
-#include "fog/FogWallState.hpp"
 #include "fog/VolumeFogDevice.hpp"
 #include "fog/VolumeLightGrid.hpp"
 #include "lights/MapLightUse.hpp"
@@ -57,27 +56,6 @@ namespace wxl_modern_adt::fog::volume
         } g_buildTimes;
         float g_lampPeak = 0.0f, g_skyPeak = 0.0f, g_scalePeak = 0.0f;
         uint32_t g_builds = 0;
-
-        /// Whether a volume reaches past the fog wall's "chunks" frontier (its box's footprint over a cell past it). Such a
-        /// volume is the map's own edge fog (map 2863's 4920, 4922 and 4924: boxes 800 to 900 yards long, 655 to 900 high, of
-        /// 0.125 to 0.25 a yard, across its frontier): the wall stands for it, and drawn it rose out of the wall as dark
-        /// columns. It is left out (told once a volume).
-        std::unordered_set<uint32_t> g_pastTold;
-        bool PastFrontier(const FogVolumeDef& v, const VolumeBox& b)
-        {
-            float ex = 0.0f, ey = 0.0f;
-            for (int a = 0; a < 3; ++a) {
-                ex += std::fabs(b.axis[a][0]) * b.half[a];
-                ey += std::fabs(b.axis[a][1]) * b.half[a];
-            }
-            if (!wall::detail::PastFrontierIn(b.centre[0] - ex, b.centre[1] - ey, b.centre[0] + ex, b.centre[1] + ey))
-                return false;
-            if (g_pastTold.insert(v.id).second)
-                wxl::Log::Info("fog volumes: VFOG {} (centre ({:.0f}, {:.0f}, {:.0f}), {:.0f} x {:.0f} x {:.0f} yards) reaches past the fog wall's "
-                               "frontier (the impassable chunks): left out, the wall stands for it",
-                               v.id, b.centre[0], b.centre[1], b.centre[2], 2.0f * b.half[0], 2.0f * b.half[1], 2.0f * b.half[2]);
-            return true;
-        }
 
         std::string g_map;
         std::vector<FogVolumeDef> g_defs;
@@ -232,7 +210,7 @@ namespace wxl_modern_adt::fog::volume
             const VolumeBox b = BoxOf(v);
             const float distance = DistanceToBox(b, f.camera);
             const float fade = DistanceFade(b, distance);
-            if (fade > 0.0f && distance < f.farClip && b.density > 0.0f && !PastFrontier(v, b))
+            if (fade > 0.0f && distance < f.farClip && b.density > 0.0f)
                 nearby.push_back({distance, fade, &v, b});
         }
         std::sort(nearby.begin(), nearby.end(), [](const Candidate& a, const Candidate& b) { return a.distance < b.distance; });
@@ -421,7 +399,7 @@ namespace wxl_modern_adt::fog::volume
                 continue;
             const VolumeBox b = BoxOf(v);
             const float distance = DistanceToBox(b, camera);
-            if (distance < std::max(v.radius[0], 1.0f) && distance < farEnd && !PastFrontier(v, b))
+            if (distance < std::max(v.radius[0], 1.0f) && distance < farEnd)
                 nearby.push_back({distance, &v});
         }
         std::sort(nearby.begin(), nearby.end(), [](const Candidate& a, const Candidate& b) { return a.distance < b.distance; });

@@ -131,20 +131,52 @@ namespace wxl_modern_adt::fog::wall
         return past;
     }
 
-    bool AnyPast(const ChunkMask& past, float x0, float y0, float x1, float y1)
+    std::vector<float> SmoothWeights(float sigmaSamples)
     {
-        if (past.Empty())
-            return false;
-        const int32_t a0 = CellOf(std::min(x0, x1)), a1 = CellOf(std::max(x0, x1));
-        const int32_t b0 = CellOf(std::min(y0, y1)), b1 = CellOf(std::max(y0, y1));
-        // Wholly outside the box: `beyond`; else the cells inside it, and `beyond` when it reaches out of it.
-        if (past.beyond && (a0 < past.box[0] || b0 < past.box[1] || a1 > past.box[2] || b1 > past.box[3]))
-            return true;
-        for (int32_t b = std::max(b0, past.box[1]); b <= std::min(b1, past.box[3]); ++b)
-            for (int32_t a = std::max(a0, past.box[0]); a <= std::min(a1, past.box[2]); ++a)
-                if (past.At(a, b))
-                    return true;
-        return false;
+        if (!(sigmaSamples > 1.0e-3f))
+            return {1.0f};
+        const int32_t taps = std::clamp(static_cast<int32_t>(std::ceil(3.0f * sigmaSamples)), 1, kMaxSmoothTaps);
+        std::vector<float> w(static_cast<size_t>(taps) + 1);
+        float sum = 0.0f;
+        for (int32_t k = 0; k <= taps; ++k) {
+            w[k] = std::exp(-0.5f * static_cast<float>(k * k) / (sigmaSamples * sigmaSamples));
+            sum += k ? 2.0f * w[k] : w[k];
+        }
+        for (float& x : w)
+            x /= sum;
+        return w;
+    }
+
+    void SmoothGrid(std::vector<float>& values, uint32_t width, uint32_t height, const std::vector<float>& weights)
+    {
+        if (weights.size() < 2 || !width || !height || values.size() != static_cast<size_t>(width) * height)
+            return;
+        const int32_t taps = static_cast<int32_t>(weights.size()) - 1;
+        std::vector<float> tmp(values.size());
+        const int32_t w = static_cast<int32_t>(width), h = static_cast<int32_t>(height);
+        for (int32_t j = 0; j < h; ++j)
+            for (int32_t i = 0; i < w; ++i) {
+                float s = 0.0f;
+                for (int32_t k = -taps; k <= taps; ++k)
+                    s += weights[std::abs(k)] * values[static_cast<size_t>(j) * w + std::clamp(i + k, 0, w - 1)];
+                tmp[static_cast<size_t>(j) * w + i] = s;
+            }
+        for (int32_t j = 0; j < h; ++j)
+            for (int32_t i = 0; i < w; ++i) {
+                float s = 0.0f;
+                for (int32_t k = -taps; k <= taps; ++k)
+                    s += weights[std::abs(k)] * tmp[static_cast<size_t>(std::clamp(j + k, 0, h - 1)) * w + i];
+                values[static_cast<size_t>(j) * w + i] = s;
+            }
+    }
+
+    std::vector<uint32_t> SmoothBlock(uint32_t side, uint32_t axis, const std::vector<float>& weights)
+    {
+        std::vector<uint32_t> out(4 + weights.size(), 0u);
+        out[0] = side, out[1] = axis, out[2] = weights.empty() ? 0u : static_cast<uint32_t>(weights.size() - 1);
+        for (size_t k = 0; k < weights.size(); ++k)
+            std::memcpy(&out[4 + k], &weights[k], sizeof(float));
+        return out;
     }
 
     bool HeightGrid::Set(int32_t u, int32_t v, float height)

@@ -108,11 +108,11 @@ namespace wxl_modern_adt::fog::wall
     /// The fog's density at a point `distance` yards inside the frontier and `z` high (over the sea level).
     float Density(const Params& p, float distance, float z);
     /// The same over the floor `floor`; `lift` (the "chunks" frontier): nothing under the floor (the ground, a liquid's
-    /// surface), and the height's limit lifted from kLiftYards inside the frontier to it (whole at every height past it).
+    /// surface), and the height's limit lifted from kLiftStart inside the frontier to it (whole at every height past it).
     float Density(const Params& p, float distance, float z, float floor, bool lift);
     /// Yards inside the frontier from which the lift starts, a smoothstep to the frontier: what lies past it never shows,
-    /// terrain, models or sky. One chunk: a chosen value.
-    inline constexpr float kLiftStart = 33.333332f;
+    /// terrain, models or sky. Two chunks, so the rise is soft over the field's smoothed edge: a chosen value.
+    inline constexpr float kLiftStart = 66.666664f;
 
     /// What the march gives a ray: the optical depth and the depth-weighted distance of the fog along it (its colour is the
     /// height fog's colour there).

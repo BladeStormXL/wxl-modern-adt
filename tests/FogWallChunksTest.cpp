@@ -188,20 +188,29 @@ namespace
               "the frontier as the field: one row (x0, y0, 1 / step, side), circles -1, the shapes left out");
         volumetric::Pass passes[volumetric::kMaxPasses];
         const uint32_t count = volumetric::Describe(grid, false, passes, &ff);
-        Check(count == 5 && std::strcmp(passes[1].name, volumetric::kFrontierProgram) == 0 && passes[1].fieldParams &&
-                  std::strcmp(passes[2].name, volumetric::kPrograms[1]) == 0 && passes[2].inputCount == 5 &&
-                  passes[2].inputs[3].texture == passes[1].inputs[0].texture && passes[2].inputs[3].reserved == passes[1].inputs[0].reserved,
-              "vfog_frontier before vfog_inject, which reads its field as input 3");
-        Check(passes[2].inputs[4].texture == WXL_GX_NATIVE_VOLUME(volumetric::kFloors, WXL_GX_NATIVE_VOLUME_RG16F) &&
-                  passes[2].inputs[4].reserved == WXL_GX_NATIVE_VOLUME_SIZE(kWorldChunks, kWorldChunks, 1) &&
-                  passes[2].inputs[4].sampler == WXL_GX_NATIVE_SAMPLER_STORAGE,
+        const auto sameVolume = [](const WXL_GxNativeInput& a, const WXL_GxNativeInput& b) { return a.texture == b.texture && a.reserved == b.reserved; };
+        Check(count == 7 && std::strcmp(passes[1].name, volumetric::kFrontierProgram) == 0 && passes[1].fieldParams &&
+                  passes[1].inputs[0].texture == WXL_GX_NATIVE_VOLUME(volumetric::kFieldRaw, WXL_GX_NATIVE_VOLUME_R32F) &&
+                  std::strcmp(passes[4].name, volumetric::kPrograms[1]) == 0 && passes[4].inputCount == 5,
+              "vfog_frontier writes the raw field, vfog_inject three passes later");
+        Check(std::strcmp(passes[2].name, volumetric::kSmoothProgram) == 0 && passes[2].smoothAxis == 1 && passes[2].inputCount == 2 &&
+                  std::strcmp(passes[3].name, volumetric::kSmoothProgram) == 0 && passes[3].smoothAxis == 2 && passes[3].inputCount == 2 &&
+                  sameVolume(passes[2].inputs[0], passes[1].inputs[0]) && sameVolume(passes[3].inputs[0], passes[2].inputs[1]) &&
+                  passes[2].inputs[1].texture == WXL_GX_NATIVE_VOLUME(volumetric::kFieldHalf, WXL_GX_NATIVE_VOLUME_R32F) &&
+                  sameVolume(passes[4].inputs[3], passes[3].inputs[1]) &&
+                  passes[4].inputs[3].texture == WXL_GX_NATIVE_VOLUME(volumetric::kField, WXL_GX_NATIVE_VOLUME_R32F) &&
+                  !passes[2].params && !passes[2].fieldParams && passes[2].rect[0] * 8 >= static_cast<int32_t>(kNativeFieldSide),
+              "vfog_smooth along x (raw to half), then along y (half to the field), which vfog_inject reads as input 3");
+        Check(passes[4].inputs[4].texture == WXL_GX_NATIVE_VOLUME(volumetric::kFloors, WXL_GX_NATIVE_VOLUME_RG16F) &&
+                  passes[4].inputs[4].reserved == WXL_GX_NATIVE_VOLUME_SIZE(kWorldChunks, kWorldChunks, 1) &&
+                  passes[4].inputs[4].sampler == WXL_GX_NATIVE_SAMPLER_STORAGE,
               "vfog_inject reads the chunks' floors as input 4 (a texel a world cell, by address)");
         const uint32_t withFloors = volumetric::Describe(grid, false, passes, &ff, 2);
-        Check(withFloors == 7 && std::strcmp(passes[2].name, volumetric::kFloorsProgram) == 0 && passes[2].floorBlock == 1 &&
-                  std::strcmp(passes[3].name, volumetric::kFloorsProgram) == 0 && passes[3].floorBlock == 2 &&
-                  passes[2].inputs[0].texture == passes[4].inputs[4].texture && passes[2].rect[0] * 64 >= static_cast<int32_t>(kHeightsPerBlock) &&
-                  std::strcmp(passes[4].name, volumetric::kPrograms[1]) == 0,
-              "two blocks of floors: two vfog_heights passes after vfog_frontier and before vfog_inject, into its input 4");
+        Check(withFloors == 9 && withFloors <= volumetric::kMaxPasses && std::strcmp(passes[4].name, volumetric::kFloorsProgram) == 0 &&
+                  passes[4].floorBlock == 1 && std::strcmp(passes[5].name, volumetric::kFloorsProgram) == 0 && passes[5].floorBlock == 2 &&
+                  passes[4].inputs[0].texture == passes[6].inputs[4].texture && passes[4].rect[0] * 64 >= static_cast<int32_t>(kHeightsPerBlock) &&
+                  std::strcmp(passes[6].name, volumetric::kPrograms[1]) == 0,
+              "two blocks of floors: two vfog_heights passes after the smoothing and before vfog_inject, into its input 4");
         Check(volumetric::Describe(grid, false, passes, nullptr, 2) == 4, "no field: no floors written");
         Check(volumetric::Describe(grid, false, passes) == 4 && passes[1].inputCount == 3, "without a field: the four passes as before");
         // The twin reads the field as vfog_inject does: the wall's density at the chunks, none deep inside.
@@ -216,6 +225,101 @@ namespace
         Check(volumetric::PlainDensity(params, atWall) > 0.05f && volumetric::PlainDensity(params, deep) == 0.0f,
               "the twin: the wall whole in the chunks, nothing 400 yards inside");
         Check(volumetric::WallBand(params, atWall) == 1.0f && volumetric::WallBand(params, deep) == 0.0f, "the twin's wall band from the field");
+
+        // A VFOG around the camera with the chunks' frontier: none past it (the wall stands there), as it is deep inside, given
+        // way where the wall stands, kept above the wall's top (it was cut there into columns).
+        volumetric::Sources s;
+        s.mode = 2;
+        s.vfogNoise = 0.0f;
+        volumetric::Vfog box;
+        box.centre[0] = cam[0], box.centre[1] = cam[1], box.centre[2] = 30.0f;
+        box.axis[0][0] = box.axis[1][1] = box.axis[2][2] = 1.0f;
+        box.size[0] = box.size[1] = 800.0f, box.size[2] = 1400.0f;
+        box.density = 0.1f;
+        box.colour[0] = box.colour[1] = box.colour[2] = 0.5f;
+        s.vfogs.push_back(box);
+        uint32_t sourcesLeft = 0;
+        volumetric::Params sp = volumetric::Make(v, look, ignored, grid, left, &s, &sourcesLeft, &ff);
+        sp.field = &twinField;
+        volumetric::Params kept = sp;
+        kept.rows[17][3] = 0.0f;
+        const float dir[3] = {1.0f, 0.0f, 0.0f};
+        const auto media = [&](const volumetric::Params& q, float x, float z) {
+            const float rel[3] = {x - cam[0], 0.0f, z - 30.0f};
+            float m[4];
+            volumetric::SourceMedia(q, rel, dir, 100.0f, 1.0f, m);
+            return m[3];
+        };
+        const float pastX = Corner(520) + 10.0f, deepX = Corner(521) + 250.0f, bandX = Corner(521) + 90.0f;
+        const float top = look.fullHeight + look.fadeHeight;
+        const float high[3] = {bandX, cam[1], top + 50.0f}, low[3] = {bandX, cam[1], 20.0f};
+        Check(sp.rows[17][3] == 1.0f && media(kept, pastX, 20.0f) == 0.0f && media(kept, pastX, top + 50.0f) == 0.0f,
+              "the twin: no VFOG past the frontier, at every height (the wall stands there)");
+        Check(media(sp, deepX, 20.0f) > 0.0f && volumetric::SourceClip(sp, high) == 1.0f && volumetric::SourceClip(sp, low) == 1.0f,
+              "deep inside and in the band two chunks or more in: the VFOG as it is");
+        Check(volumetric::WallBand(sp, low) == 1.0f && media(sp, bandX, 20.0f) == 0.0f, "in the band under the wall's top: it gives way to the wall");
+        Check(volumetric::WallBand(sp, high) == 0.0f && media(sp, bandX, top + 50.0f) > 0.0f &&
+                  media(sp, bandX, top + 50.0f) == media(kept, bandX, top + 50.0f),
+              "in the band above the wall's top: kept whole (no column cut out of it)");
+        float last = 2.0f;
+        bool falls = true;
+        for (float x = Corner(521) + kLiftStart + 5.0f; x >= Corner(521) - 5.0f; x -= 3.0f) {
+            const float p3[3] = {x, cam[1], top + 50.0f};
+            const float c = volumetric::SourceClip(sp, p3);
+            falls = falls && c <= last + 1.0e-6f;
+            last = c;
+        }
+        Check(falls && last == 0.0f, "the clip falls smoothly to nothing at the frontier");
+    }
+
+    void Smooth()
+    {
+        const std::vector<float> w = SmoothWeights(4.0f);
+        float sum = w[0];
+        for (size_t k = 1; k < w.size(); ++k)
+            sum += 2.0f * w[k];
+        Check(w.size() == 13 && Near(sum, 1.0f, 1.0e-5f) && w[0] > w[1] && w[11] > w[12], "the weights: 3 sigma each way, falling, summing to 1");
+        Check(SmoothWeights(0.0f) == std::vector<float>{1.0f} && SmoothWeights(100.0f).size() == static_cast<size_t>(kMaxSmoothTaps) + 1,
+              "no sigma: the field as it is; a wide one held to the most taps");
+        const std::vector<uint32_t> block = SmoothBlock(256, 1, w);
+        float w3 = 0.0f;
+        std::memcpy(&w3, &block[7], 4);
+        Check(block.size() == 4 + w.size() && block[0] == 256 && block[1] == 1 && block[2] == w.size() - 1 && block[3] == 0 && w3 == w[3] &&
+                  SmoothBlock(256, 0, SmoothWeights(kMaxSmoothTaps)).size() * 4 <= WXL_GX_NATIVE_MAX_PARAM_BYTES,
+              "the block as vfog_smooth reads it: side, axis, taps, 0, the weights");
+
+        // A frontier across the grid: the cells under the diagonal past it (a staircase of chunks).
+        ChunkMask stairs;
+        for (int32_t a = 540; a <= 680; ++a)
+            for (int32_t b = 540; b <= a; ++b)
+                stairs.Set(a, b);
+        const Params p;
+        Field f = BakeChunks(stairs, BakeMargin(p), 8.0f, 1024, SearchCells(p));
+        Field smooth = f;
+        SmoothGrid(smooth.values, smooth.width, smooth.height, SmoothWeights(kSmoothYards / smooth.step));
+        // Along a line 60 yards inside the diagonal, parallel to it: the raw distance steps with the chunks, the smoothed one
+        // hardly moves.
+        const float c = Corner(610), r2 = std::sqrt(0.5f);
+        float rawLo = 1.0e9f, rawHi = -1.0e9f, smoothLo = 1.0e9f, smoothHi = -1.0e9f;
+        for (float t = -400.0f; t <= 400.0f; t += 1.3f) {
+            const float x = c + t * r2 - 60.0f * r2, y = c + t * r2 + 60.0f * r2;
+            const float a = f.At(x, y), b = smooth.At(x, y);
+            rawLo = std::fmin(rawLo, a), rawHi = std::fmax(rawHi, a);
+            smoothLo = std::fmin(smoothLo, b), smoothHi = std::fmax(smoothHi, b);
+        }
+        char line[200];
+        std::snprintf(line, sizeof line, "a staircase of chunks 60 yards off: the raw distance spans %.2f yards, the smoothed %.2f", rawHi - rawLo,
+                      smoothHi - smoothLo);
+        Check(rawHi - rawLo > 5.0f && smoothHi - smoothLo < 0.2f * (rawHi - rawLo), line);
+        // Still 1-Lipschitz (a yard a yard): the native culling counts on it.
+        float worst = 0.0f;
+        for (uint32_t j = 0; j + 1 < smooth.height; j += 3)
+            for (uint32_t i = 0; i + 1 < smooth.width; i += 3) {
+                const float v0 = smooth.values[static_cast<size_t>(j) * smooth.width + i];
+                worst = std::fmax(worst, std::fabs(smooth.values[static_cast<size_t>(j) * smooth.width + i + 1] - v0));
+                worst = std::fmax(worst, std::fabs(smooth.values[static_cast<size_t>(j + 1) * smooth.width + i] - v0));
+            }
+        Check(worst <= smooth.step * (1.0f + 1.0e-3f), "smoothed, still 1-Lipschitz");
     }
 
     /// A ring of impassable chunks: the border of the square u, v 600..610, without its four corners when `corners` is false
@@ -264,14 +368,6 @@ namespace
                 same = nf.At(a, b) == past.At(a, b);
         Check(same && nf.At(nf.u0, nf.v0), "the native window: every cell as the mask (all around the ring past the frontier)");
         Check(nf.Sample(0, 0) < 0.0f && nf.Sample(kNativeFieldSide / 2, kNativeFieldSide / 2) > 0.0f, "its samples: past at its corner, inside at its middle");
-
-        // A footprint (a VFOG's) over the cells past the frontier.
-        Check(!AnyPast(past, Corner(603), Corner(603), Corner(607), Corner(607)), "a box inside the ring: nothing past under it");
-        Check(AnyPast(past, Corner(608), Corner(603), Corner(612), Corner(607)), "a box across the ring: past");
-        Check(AnyPast(past, Corner(700), Corner(700), Corner(701), Corner(701)), "a box far outside: past (beyond the ring's bounds)");
-        Check(!AnyPast(open, Corner(700), Corner(700), Corner(701), Corner(701)) && AnyPast(open, Corner(599), Corner(604), Corner(600), Corner(605)),
-              "an open ring: only its chunks");
-        Check(!AnyPast(ChunkMask{}, 0.0f, 0.0f, 1.0e4f, 1.0e4f), "no mask: nothing");
     }
 
     void Floors()
@@ -306,7 +402,7 @@ namespace
         Check(Near(Density(p, -5.0f, 5000.0f, 50.0f, true), p.density, 1.0e-6f) && Near(Density(p, -5.0f, -200.0f, 50.0f, true), p.density, 1.0e-6f),
               "past the frontier: whole at every height, under the floor too");
         Check(Near(Density(p, 0.0f, 5000.0f, 50.0f, true), p.density, 1.0e-6f) && Density(p, kLiftStart + 1.0f, 5000.0f, 50.0f, true) == 0.0f,
-              "the lift: whole on the frontier, none a chunk inside it");
+              "the lift: whole on the frontier, none two chunks inside it");
 
         // The floor in the texture's second channel.
         float worst = 0.0f;
@@ -363,7 +459,8 @@ namespace
         params.rows[33][2] = -1.0f;
         params.field = &f;
         params.floors = &g;
-        const float under[3] = {Corner(608), Corner(605), 45.0f}, over[3] = {Corner(608), Corner(605), 55.0f};
+        // 100 yards inside the ring's inner side: past the lift's start (two chunks).
+        const float under[3] = {Corner(607), Corner(605), 45.0f}, over[3] = {Corner(607), Corner(605), 55.0f};
         const float high[3] = {Corner(610) + 10.0f, Corner(605), 2000.0f}, outside[3] = {Corner(640), Corner(605), 3000.0f};
         Check(volumetric::PlainDensity(params, under) == 0.0f && volumetric::PlainDensity(params, over) > 0.0f, "the twin: nothing under the floor, the wall over it");
         Check(Near(volumetric::PlainDensity(params, high), p.density, 1.0e-6f) && Near(volumetric::PlainDensity(params, outside), p.density, 1.0e-6f),
@@ -378,6 +475,7 @@ int main()
     Distances();
     Baked();
     Native();
+    Smooth();
     Past();
     Floors();
     Outside();

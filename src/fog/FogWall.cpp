@@ -289,11 +289,6 @@ namespace wxl_modern_adt::fog::wall
             return ChunkDistance(g_past, x, y, cells);
         }
 
-        bool PastFrontierIn(float x0, float y0, float x1, float y1)
-        {
-            return g_on && g_kind == styles::Frontier::Chunks && AnyPast(g_past, x0, y0, x1, y1);
-        }
-
         void MakeFrontier(int32_t mapId)
         {
             g_map = mapId;
@@ -305,11 +300,12 @@ namespace wxl_modern_adt::fog::wall
                 const double start = Milliseconds();
                 g_past = PastFrontier(g_chunks, g_enclosed);
                 g_field = BakeChunks(g_past, BakeMargin(g_params), 8.0f, 1024, SearchCells(g_params));
+                SmoothGrid(g_field.values, g_field.width, g_field.height, SmoothWeights(kSmoothYards / g_field.step));
                 g_field.lift = true;
                 char line[400];
                 std::snprintf(line, sizeof line,
                               "the map's impassable chunks (fog_styles.json \"frontier\": \"chunks\"): %u loaded, cells u %d..%d v %d..%d, %s; "
-                              "searched %d chunks out, baked in %.1f ms; the fog over the floors of %zu chunks known (their ground or the "
+                              "searched %d chunks out, baked and smoothed (a chunk's Gaussian) in %.1f ms; the fog over the floors of %zu chunks known (their ground or the "
                               "liquid above it), whole at every height from %.0f yards inside the frontier",
                               g_chunks.count, g_chunks.box[0], g_chunks.box[2], g_chunks.box[1], g_chunks.box[3],
                               g_enclosed ? ("they enclose " + std::to_string(g_enclosed) + " passable chunks: all around them is past the frontier").c_str()
@@ -512,8 +508,8 @@ namespace wxl_modern_adt::fog::wall
         row(24, g_params.fullHeight, g_params.fadeHeight, LeastStep(g_params), f.record ? 1.0f : 0.0f);
         row(25, f.plain[0], f.plain[1], f.plain[2], 1.0f);
         row(26, 0.0f, g_debug ? 1.0f : 0.0f, 0.0f, 0.0f);
-        // The floors and the fog whole past the frontier (the "chunks" frontier), their decode.
-        row(27, veil, g_field.lift ? 1.0f : 0.0f, 2.0f * kFloorSpan, -kFloorSpan);
+        // The floors and the fog whole past the frontier (the "chunks" frontier: the lift's start, 0 none), their decode.
+        row(27, veil, g_field.lift ? kLiftStart : 0.0f, 2.0f * kFloorSpan, -kFloorSpan);
 
         double gpu = 0.0;
         if (g_gpu.GpuTime(gpu)) {

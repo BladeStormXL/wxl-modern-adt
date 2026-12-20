@@ -105,22 +105,41 @@ namespace wxl_modern_adt::fog::volumetric
         if (params.rows[33][2] == 0.0f && !(params.rows[33][3] > 0.0f))
             return 0.0f;
         const float s = FrontierOf(params, p[0], p[1]);
-        const float floor = chunks && params.floors ? params.floors->At(p[0], p[1], band[3]) : band[3];
-        if (chunks ? !(s <= 0.0f || p[2] >= floor) : p[2] < band[3])
+        if (s > band[0])
             return 0.0f;
-        return s > band[0] ? 0.0f : Smoothstep(band[0], band[0] - 50.0f, s);
+        const float inBand = Smoothstep(band[0], band[0] - 50.0f, s);
+        if (!chunks)
+            return p[2] < band[3] ? 0.0f : inBand;
+        // With the chunks, where the wall itself stands (vfog_inject_density.hlsli WallCover): to its crest's top over the
+        // floor, whole past the frontier; a VFOG above the wall is left whole.
+        const float* height = params.rows[24];
+        const float floor = params.floors ? params.floors->At(p[0], p[1], band[3]) : band[3];
+        const float zAbove = p[2] - floor;
+        const float top = (height[0] + height[1]) * (1.0f + 0.45f * std::clamp(params.rows[18][3], 0.0f, 1.0f));
+        const float h = zAbove >= 0.0f ? 1.0f - Smoothstep(height[0], std::max(top, height[0] + 1.0f), zAbove) : 0.0f;
+        return inBand * std::max(h, Smoothstep(wall::kLiftStart, 0.0f, s));
+    }
+
+    float SourceClip(const Params& params, const float (&p)[3])
+    {
+        if (!(params.rows[33][2] < -0.5f) || !(params.rows[23][2] > 0.0f))
+            return 1.0f;
+        return Smoothstep(0.0f, wall::kLiftStart, FrontierOf(params, p[0], p[1]));
     }
 
     void SourceMedia(const Params& params, const float (&rel)[3], const float (&dir)[3], float viewZ, float viewCos, float (&out)[4])
     {
         out[0] = out[1] = out[2] = out[3] = 0.0f;
+        const float* camera = params.rows[20];
+        const float p[3] = {camera[0] + rel[0], camera[1] + rel[1], camera[2] + rel[2]};
+        // With the chunks' frontier, nothing past it (the wall stands there): vfog_inject's clip of the sources.
+        const float clip = SourceClip(params, p);
+        if (!(clip > 0.0f))
+            return;
         // A VFOG gives way to the wall in its band (row 17.w).
         float give = 1.0f;
-        if (params.rows[17][3] > 0.0f) {
-            const float* camera = params.rows[20];
-            const float p[3] = {camera[0] + rel[0], camera[1] + rel[1], camera[2] + rel[2]};
+        if (params.rows[17][3] > 0.0f)
             give = 1.0f - params.rows[17][3] * WallBand(params, p);
-        }
         const float* src = params.rows[34];
         const int mode = static_cast<int>(src[3]);
         if (mode <= 0)
@@ -215,6 +234,8 @@ namespace wxl_modern_adt::fog::volumetric
                 out[ch] += colour[ch] * sigma;
             out[3] += sigma;
         }
+        for (float& v : out)
+            v *= clip;
     }
 
     std::vector<float> PlainVolume(const Params& params, const Grid& grid)

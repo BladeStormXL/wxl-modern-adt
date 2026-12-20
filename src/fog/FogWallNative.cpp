@@ -94,6 +94,12 @@ namespace wxl_modern_adt::fog::wall
                     bytes = fieldBlock ? fieldBlock->data() : nullptr;
                     size = fieldBlock ? static_cast<uint32_t>(fieldBlock->size() * sizeof(uint32_t)) : 0u;
                 }
+                std::vector<uint32_t> smoothBlock;
+                if (passes[i].smoothAxis && field) {
+                    smoothBlock = SmoothBlock(field->side, passes[i].smoothAxis - 1, SmoothWeights(kSmoothYards / field->step));
+                    bytes = smoothBlock.data();
+                    size = static_cast<uint32_t>(smoothBlock.size() * sizeof(uint32_t));
+                }
                 if (passes[i].floorBlock && floorBlocks && passes[i].floorBlock <= floorBlocks->size()) {
                     const std::vector<uint32_t>& block = (*floorBlocks)[passes[i].floorBlock - 1];
                     bytes = block.data();

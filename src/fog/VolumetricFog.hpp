@@ -45,7 +45,7 @@ namespace wxl_modern_adt::fog::volumetric
     inline constexpr uint32_t kNoiseSize = 64;
 
     /// The volumes' numbers (WXL_GX_NATIVE_VOLUME of the extension).
-    enum Volume : uint32_t { kNoise = 1, kMediaEven = 2, kMediaOdd = 3, kIntegrated = 4, kField = 5, kFloors = 6 };
+    enum Volume : uint32_t { kNoise = 1, kMediaEven = 2, kMediaOdd = 3, kIntegrated = 4, kField = 5, kFloors = 6, kFieldRaw = 7, kFieldHalf = 8 };
 
     struct Grid
     {
@@ -198,6 +198,9 @@ namespace wxl_modern_adt::fog::volumetric
     /// The fog's floors of the chunks (shaders/native/vfog_heights.hlsl: cells of fog/FogWallChunks.hpp HeightBlock into volume
     /// kFloors, RG16F, one texel a world cell), before vfog_inject, which reads them as its input 4 when the frontier is a field.
     inline constexpr const char* kFloorsProgram = "wxl-modern-adt/vfog_heights";
+    /// The field smoothed (shaders/native/vfog_smooth.hlsl, fog/FogWallChunks.hpp kSmoothYards): vfog_frontier writes the raw
+    /// field into kFieldRaw, a pass along x into kFieldHalf, one along y into kField, which vfog_inject reads.
+    inline constexpr const char* kSmoothProgram = "wxl-modern-adt/vfog_smooth";
 
     /// One of a frame's passes (noise, inject, integrate, apply), as wxl.gxnative takes it: its flags, groups
     /// (a compute pass's rect), inputs (the volumes) and its parameters: the block (`params`) or
@@ -213,11 +216,12 @@ namespace wxl_modern_adt::fog::volumetric
         bool params = false;
         bool fieldParams = false;    ///< its parameters are the field's block (vfog_frontier), not `params`
         uint32_t floorBlock = 0;     ///< 1 + k: its parameters are the k-th block of floors (vfog_heights), not `params`
+        uint32_t smoothAxis = 0;     ///< 1 + axis: its parameters are vfog_smooth's block along x (1) or y (2), not `params`
     };
     /// The passes of a frame. Their count. `field` (null: none): vfog_frontier first writes it, vfog_inject reads it and the
     /// floors' volume; `floorPasses` vfog_heights passes before them (blocks of floors to write this frame, with a field).
     inline constexpr uint32_t kMaxFloorPasses = 2;
-    inline constexpr uint32_t kMaxPasses = 5 + kMaxFloorPasses;
+    inline constexpr uint32_t kMaxPasses = 7 + kMaxFloorPasses;
     uint32_t Describe(const Grid& grid, bool odd, Pass (&out)[kMaxPasses], const FieldFrontier* field = nullptr, uint32_t floorPasses = 0);
 
     // --- The processor's twin of the plain wall (noise 0, light 0, no history, no veil) and of the other sources (their noise
@@ -233,7 +237,12 @@ namespace wxl_modern_adt::fog::volumetric
 
     /// Where the wall is at world `p`, as vfog_inject.hlsl reads it for the VFOG that give way to it: 0 from the band's
     /// inner side in, 1 from 50 yards past it out (a smoothstep of the signed distance between; 0 without the wall). The 50 yards is a chosen value.
+    /// With the chunks' frontier, times where the wall stands in height (to its crest's top over the floor; whole past the frontier).
     float WallBand(const Params& params, const float (&p)[3]);
+
+    /// The share of the other sources kept at world `p` (vfog_inject_density.hlsli SourceClip): with the chunks' frontier, all
+    /// from wall::kLiftStart inside it, none past it; 1 otherwise.
+    float SourceClip(const Params& params, const float (&p)[3]);
 
     /// The integrated volume of the plain wall and the sources: (r, g, b, T) per froxel, x first, then y, then z (vfog_inject
     /// + vfog_integrate).

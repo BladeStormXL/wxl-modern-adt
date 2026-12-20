@@ -61,8 +61,20 @@ namespace wxl_modern_adt::fog::wall
     /// (they draw no area, a line or an open ring: the fog on them only).
     ChunkMask PastFrontier(const ChunkMask& impassable, uint32_t& enclosed);
 
-    /// Whether a cell of `past` lies under the rectangle (x0, y0, x1, y1), world yards.
-    bool AnyPast(const ChunkMask& past, float x0, float y0, float x1, float y1);
+    /// The distance to the chunks is a distance to squares: along a frontier that runs across the grid it draws chunk-sized
+    /// stairs, and the fog wall, whole at every height past the frontier, showed them as stepped blocks in the sky. Both
+    /// fields (the Direct3D 9 bake, vfog_frontier's) are smoothed by a Gaussian of kSmoothYards (one chunk, a chosen value),
+    /// separable, clamped at the field's edges (shaders/native/vfog_smooth.hlsl the same, tap for tap). A blur of a
+    /// 1-Lipschitz field stays 1-Lipschitz: the native culling holds.
+    inline constexpr float kSmoothYards = kChunkYards;
+    inline constexpr int32_t kMaxSmoothTaps = 31;
+    /// The kernel's weights w[0..taps] for a sigma of `sigmaSamples` samples (taps = 3 sigma rounded up, at most
+    /// kMaxSmoothTaps), w[0] + 2 (w[1] + ... + w[taps]) = 1.
+    std::vector<float> SmoothWeights(float sigmaSamples);
+    /// A grid of width x height (row j after row j - 1) smoothed along x then y, clamped at its edges.
+    void SmoothGrid(std::vector<float>& values, uint32_t width, uint32_t height, const std::vector<float>& weights);
+    /// vfog_smooth's block: word 0 the field's side, 1 the axis (0: x, 1: y), 2 the taps, 3 zero, then the weights.
+    std::vector<uint32_t> SmoothBlock(uint32_t side, uint32_t axis, const std::vector<float>& weights);
 
     /// The fog's floor in each loaded chunk (the "chunks" frontier): the chunk's ground, the mean of its 145 heights over
     /// its top left corner's (CMapChunk::CreateBounds 0x007C5220 takes the same heights plus topLeftCoords.z for its box,
