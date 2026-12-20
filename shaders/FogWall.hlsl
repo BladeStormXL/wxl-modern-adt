@@ -61,7 +61,8 @@ float Distance(float2 xy)
 }
 
 /// FogWallShape.cpp Density: over the sea level (c20.w); with the floors (c27.y, the "chunks" frontier) over the field's
-/// second channel, nothing under it, whole at every height from c27.y yards inside the frontier to it (kLiftStart).
+/// second channel, nothing under it inside the frontier; past it a layer on the terrain, whole under the floor too, faded in
+/// from c27.y yards inside the frontier (kLayerStart).
 float Density(float2 xy, float z)
 {
     float2 f = Sample(xy);
@@ -69,8 +70,8 @@ float Density(float2 xy, float z)
     float o = smoothstep(Band.x, -Band.y, s);
     float floorZ = Veil.y > 0.5 ? f.g * Veil.z + Veil.w : Camera.w;
     float h = 1.0 - smoothstep(Height.x, Height.x + Height.y, z - floorZ);
-    if (Veil.y > 0.5)
-        h = max(z >= floorZ ? h : 0.0, smoothstep(Veil.y, 0.0, s));
+    if (Veil.y > 0.5 && z < floorZ)
+        h *= max(smoothstep(Veil.y, 0.0, s), smoothstep(-(8.0 + Height.z), 0.0, z - floorZ));   // kFloorFade plus the least step
     return Band.z * o * h;
 }
 

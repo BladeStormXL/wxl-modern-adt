@@ -64,15 +64,15 @@ namespace wxl_modern_adt::fog::styles
                 s.wallTopColourMix == d.wallTopColourMix && s.wallScatter == d.wallScatter && s.vfogDensity == d.vfogDensity &&
                 s.vfogNoise == d.vfogNoise && s.vfogNoiseScale == d.vfogNoiseScale && s.vfogLight == d.vfogLight &&
                 s.vfogAnisotropy == d.vfogAnisotropy && s.vfogInWall == d.vfogInWall && s.liquidFogDensity == d.liquidFogDensity &&
-                s.liquidFogNoise == d.liquidFogNoise)
+                s.liquidFogNoise == d.liquidFogNoise && s.wallOutsideHeight == d.wallOutsideHeight)
                 return "the wall and the volumes as shipped";
-            char text[800];
+            char text[860];
             std::snprintf(text, sizeof text,
-                          "the volumetric wall: density x%.3g, height x%.3g (fade x%.3g, wave %.2f), noise %.2f over %.0f yd, detail %.2f, "
+                          "the volumetric wall: density x%.3g, height x%.3g (fade x%.3g, wave %.2f, past the frontier x%.3g), noise %.2f over %.0f yd, detail %.2f, "
                           "wind (%.1f, %.1f, %.1f) yd/s, light %.2f, anisotropy %.2f, colour (%.2f,%.2f,%.2f) x%.2f, top (%.2f,%.2f,%.2f) x%.2f, "
                           "scatter %.2f; the VFOG: density x%.3g, noise %.2f over %.0f yd, light %.2f, anisotropy %.2f, kept in the wall %.2f; "
                           "the liquid fogs: density x%.3g, noise %.2f",
-                          s.wallDensity, s.wallHeight, s.wallFadeHeight, s.wallHeightWave, s.wallNoise, s.wallNoiseScale, s.wallDetail,
+                          s.wallDensity, s.wallHeight, s.wallFadeHeight, s.wallHeightWave, s.wallOutsideHeight, s.wallNoise, s.wallNoiseScale, s.wallDetail,
                           s.wallWind[0], s.wallWind[1], s.wallWind[2], s.wallLight, s.wallAnisotropy, s.wallColour[0], s.wallColour[1],
                           s.wallColour[2], s.wallColourMix, s.wallTopColour[0], s.wallTopColour[1], s.wallTopColour[2], s.wallTopColourMix,
                           s.wallScatter, s.vfogDensity, s.vfogNoise, s.vfogNoiseScale, s.vfogLight, s.vfogAnisotropy, s.vfogInWall,

@@ -162,8 +162,8 @@ namespace wxl_modern_adt::fog::wall
     {
         const float o = Smoothstep(p.inside, -p.outside, distance);
         float h = 1.0f - Smoothstep(p.fullHeight, p.fullHeight + p.fadeHeight, z - floor);
-        if (lift)
-            h = std::max(z >= floor ? h : 0.0f, Smoothstep(kLiftStart, 0.0f, distance));
+        if (lift && z < floor)
+            h *= std::max(Smoothstep(kLayerStart, 0.0f, distance), Smoothstep(-(kFloorFade + LeastStep(p)), 0.0f, z - floor));
         return p.density * o * h;
     }
 

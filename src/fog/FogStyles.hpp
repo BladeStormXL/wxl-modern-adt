@@ -57,6 +57,9 @@ namespace wxl_modern_adt::fog::styles
         float wallTopColour[3] = {};     ///< upper crest colour moved toward this...
         float wallTopColourMix = 0.0f;   ///< ...by this share as height rises through the wall
         float wallScatter = 0.0f;        ///< 0: legacy single-octave light; >0: 3-octave multiple scattering approximation + powder
+        /// With the "chunks" frontier, the fog's layer past the frontier lying on the terrain: the wall's own heights over the
+        /// floor (wallHeight, wallFadeHeight) times this (1: the same layer as the band's).
+        float wallOutsideHeight = 1.0f;
 
         // The other sources of the volumetric fog: the map's volumetric fogs of _fogs.wdt (VFOG) and its
         // liquid fog volumes. The defaults: the data as read (what each field does is not confirmed, fog/VolumeFogData.hpp NativeVfog).

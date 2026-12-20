@@ -218,9 +218,9 @@ int main()
     Check(ReadPixel(dev, nx, sy, rgb) && rgb[1] > 0.99f && rgb[0] < 0.01f, "the veil at 1 covers even a scene nearer than the band");
     row(27, 0.0f, 0.0f, 0.0f, 0.0f);
 
-    // The "chunks" frontier's floors and lift: the wall low (30 yards whole, 50 to fade) over a floor 20 yards high, and whole
-    // at every height past the frontier. A ray up steeply (the top row's sky) meets the frontier 200 yards on, high above the
-    // wall's top: hidden all the same, as the processor marches it; the scene nearer than the band is left as it is.
+    // The "chunks" frontier's floors and layer: the wall low (30 yards whole, 50 to fade) over a floor 20 yards high, a layer
+    // lying on the terrain past the frontier. A ray up steeply (the top row's sky) meets the frontier 200 yards on, high above
+    // the wall's top: the sky stays open, as the processor marches it; the scene nearer than the band is left as it is.
     {
         wall::Params low = p;
         low.fullHeight = 30.0f;
@@ -230,7 +230,7 @@ int main()
         lifted.floors.assign(lifted.values.size(), 20.0f);
         const std::vector<uint32_t> liftedTexels = wall::Texels(lifted, low.seaLevel);
         row(24, low.fullHeight, low.fadeHeight, wall::LeastStep(low), 0.0f);
-        row(27, 0.0f, wall::kLiftStart, 2.0f * wall::kFloorSpan, -wall::kFloorSpan);
+        row(27, 0.0f, wall::kLayerStart, 2.0f * wall::kFloorSpan, -wall::kFloorSpan);
         dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF000000, 1.0f, 0);
         dev->BeginScene();
         const bool liftDrawn = gpu.Draw(dev, depth, pass, liftedTexels, lifted.width, lifted.height, 2, false, &error);
@@ -241,10 +241,10 @@ int main()
         flat.lift = false;
         const wall::March upFlat = Expected(flat, low, camera, sx, ty, 0.0f);
         const float wantUp = 1.0f - std::exp(-up.depth);
-        Check(liftDrawn && ReadPixel(dev, sx, ty, rgb) && std::fabs(rgb[1] - wantUp) < 0.02f && rgb[1] > 0.95f,
-              "with the lift, the sky high over the frontier is hidden, as the march gives it");
-        std::printf("     lifted sky pixel green %.3f, expected %.3f (without the lift %.3f)\n", rgb[1], wantUp, 1.0f - std::exp(-upFlat.depth));
-        Check(upFlat.depth < up.depth, "without the lift the wall's height leaves it seen");
+        Check(liftDrawn && ReadPixel(dev, sx, ty, rgb) && std::fabs(rgb[1] - wantUp) < 0.02f && rgb[1] < 0.9f,
+              "with the layer, the sky high over the frontier stays open, as the march gives it");
+        std::printf("     sky pixel over the layer green %.3f, expected %.3f (without the floors' layer %.3f)\n", rgb[1], wantUp, 1.0f - std::exp(-upFlat.depth));
+        Check(std::fabs(upFlat.depth - up.depth) < 1.0e-4f, "over the floor the layer is the wall's own height: nothing climbs past it");
         Check(ReadPixel(dev, nx, sy, rgb) && rgb[1] < 0.01f, "the scene nearer than the band is still left as it is");
         row(24, p.fullHeight, p.fadeHeight, wall::LeastStep(p), 0.0f);
         row(27, 0.0f, 0.0f, 0.0f, 0.0f);

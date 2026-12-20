@@ -109,8 +109,9 @@ namespace wxl_modern_adt::fog::volumetric
             }
             ++polygons;
         }
+        // The field of the chunks has no polygons: its w is the layer's height past the frontier (times the wall's heights).
         Put(p, 33, std::clamp(v.veil, 0.0f, 1.0f), static_cast<float>(v.debug), isField ? -1.0f : static_cast<float>(circles),
-            static_cast<float>(polygons));
+            isField ? std::clamp(look.outsideHeight, 0.05f, 20.0f) : static_cast<float>(polygons));
 
         // The other sources, after the frontier: the nearest VFOG first (as many as fit, at most kMaxVfogs),
         // then the liquid fogs in the rows left.

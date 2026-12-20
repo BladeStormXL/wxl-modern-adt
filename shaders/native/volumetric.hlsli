@@ -39,7 +39,7 @@
 //   29     the frame before's camera (x, y, z), the history's weight (0: none)
 //   30-32  the frame before's world axes to view space (view = rel.x r30 + rel.y r31 + rel.z r32)
 //   33     the veil (0..1, after a jump out of the wall), the debug view, the shapes' circles (-1: the frontier is the field
-//          of vfog_frontier, row 43), the polygons
+//          of vfog_frontier, row 43), the polygons (with the field: the layer past the frontier, the wall's heights times this)
 //   34     the other sources: VFOG count, liquid fogs count, their first row, mode (0 none, 1 as shipped,
 //          2 plain: no noise, unlit; 3 the debug view: the wall red, a VFOG green, a liquid fog blue)
 //   35     ambient colour (r, g, b), the VFOG phase's g
@@ -54,7 +54,8 @@
 //          by row (x0, y0, x1, y1); or, the field of the chunks, one row (x0, y0, 1 / step, side); then the VFOG (8 rows each, vfog_inject_sources.hlsli SourceMedia) and the liquid fogs (3 each)
 //
 // With the field of the chunks, the wall stands on the chunks' floors (FloorAt: the ground, or a liquid's surface above
-// it) instead of the sea level, and is whole at every height from a chunk inside the frontier on (vfog_inject_density.hlsli).
+// it) instead of the sea level, and past the frontier is a layer lying on the terrain, faded in from two chunks inside it,
+// whole under the floor there too, the sky above it open (vfog_inject_density.hlsli).
 
 #include "native_frame.hlsli"
 

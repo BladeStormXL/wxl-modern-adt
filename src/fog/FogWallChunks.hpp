@@ -62,7 +62,7 @@ namespace wxl_modern_adt::fog::wall
     ChunkMask PastFrontier(const ChunkMask& impassable, uint32_t& enclosed);
 
     /// The distance to the chunks is a distance to squares: along a frontier that runs across the grid it draws chunk-sized
-    /// stairs, and the fog wall, whole at every height past the frontier, showed them as stepped blocks in the sky. Both
+    /// stairs, and the fog wall, then whole at every height past the frontier, showed them as stepped blocks in the sky. Both
     /// fields (the Direct3D 9 bake, vfog_frontier's) are smoothed by a Gaussian of kSmoothYards (one chunk, a chosen value),
     /// separable, clamped at the field's edges (shaders/native/vfog_smooth.hlsl the same, tap for tap). A blur of a
     /// 1-Lipschitz field stays 1-Lipschitz: the native culling holds.

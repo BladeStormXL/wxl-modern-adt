@@ -74,7 +74,7 @@ namespace wxl_modern_adt::fog::styles
                                               "wallNoiseScale","wallDetail",      "wallWind",        "wallLight",       "wallAnisotropy",
                                               "wallColour",    "wallColourMix",   "wallTopColour",   "wallTopColourMix","wallScatter",
                                               "vfogDensity",   "vfogNoise",       "vfogNoiseScale",  "vfogLight",       "vfogAnisotropy",
-                                              "liquidFogDensity", "liquidFogNoise", "vfogInWall"};
+                                              "liquidFogDensity", "liquidFogNoise", "vfogInWall", "wallOutsideHeight"};
 
         bool ReadVector(const Value& object, const char* key, float lo, float hi, float (&out)[3], std::string& error, const std::string& where)
         {
@@ -133,6 +133,7 @@ namespace wxl_modern_adt::fog::styles
                    ReadColour(v, "wallTopColour", s.wallTopColour, error, where) &&
                    ReadFloat(v, "wallTopColourMix", 0.0f, 1.0f, s.wallTopColourMix, error, where) &&
                    ReadFloat(v, "wallScatter", 0.0f, 2.0f, s.wallScatter, error, where) &&
+                   ReadFloat(v, "wallOutsideHeight", 0.05f, 20.0f, s.wallOutsideHeight, error, where) &&
                    ReadFloat(v, "vfogDensity", 0.0f, 20.0f, s.vfogDensity, error, where) &&
                    ReadFloat(v, "vfogNoise", 0.0f, 1.0f, s.vfogNoise, error, where) &&
                    ReadFloat(v, "vfogNoiseScale", 4.0f, 4000.0f, s.vfogNoiseScale, error, where) &&
@@ -172,6 +173,7 @@ namespace wxl_modern_adt::fog::styles
         BlendColour(a.wallColour, a.wallColourMix, b.wallColour, b.wallColourMix, w, s.wallColour, s.wallColourMix);
         BlendColour(a.wallTopColour, a.wallTopColourMix, b.wallTopColour, b.wallTopColourMix, w, s.wallTopColour, s.wallTopColourMix);
         s.wallScatter = Lerp(a.wallScatter, b.wallScatter, w);
+        s.wallOutsideHeight = Lerp(a.wallOutsideHeight, b.wallOutsideHeight, w);
         s.vfogDensity = Lerp(a.vfogDensity, b.vfogDensity, w);
         s.vfogNoise = Lerp(a.vfogNoise, b.vfogNoise, w);
         s.vfogNoiseScale = Lerp(a.vfogNoiseScale, b.vfogNoiseScale, w);

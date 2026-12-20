@@ -277,6 +277,7 @@ namespace wxl_modern_adt::fog::wall
         std::memcpy(look.topColour, style.wallTopColour, sizeof look.topColour);
         look.topColourMix = style.wallTopColourMix;
         look.scatter = g_nativeMode == 2 ? 0.0f : style.wallScatter;
+        look.outsideHeight = style.wallOutsideHeight;
 
         volumetric::View v;
         std::memcpy(v.depthRange, f.depthRange, sizeof v.depthRange);

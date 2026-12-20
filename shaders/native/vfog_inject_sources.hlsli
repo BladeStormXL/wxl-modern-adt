@@ -78,8 +78,8 @@ void CullSources(uint3 group, uint index, uint3 size, float4 grid, float4 slices
 
 /// The other sources' media at `rel` (the point minus the camera; `dir` its unit ray, `viewZ` its view depth, `viewCos` the
 /// ray's share along the view axis): the VFOG of the block (8 rows each), then its liquid fogs (3 rows each). `fogged`: the
-/// height fog's record is this frame's (row 28.w): a VFOG's light is dimmed by the height fog in front of it, a liquid fog's
-/// colour taken toward the fog's, as their Direct3D 9 passes do.
+/// height fog's record is this frame's (row 28.w): a VFOG's light and a liquid fog's colour are taken toward the fog's colour
+/// by the height fog in front of them, as the scene behind them is.
 float4 SourceMedia(float3 rel, float3 dir, float viewZ, float viewCos, uint noise, bool fogged, float wallBand)
 {
     // A VFOG gives way to the wall in its band (row 17.w): their densities in the same froxels made the wall dark.
@@ -156,7 +156,9 @@ float4 SourceMedia(float3 rel, float3 dir, float viewZ, float viewCos, uint nois
                     NeedRecord();
                     RetailFog(rel, heightT, fogColour);
                 }
-                colour *= heightT;
+                // The height fog in front of it: its light dimmed by the fog's share and the fog's colour in its place, as
+                // the scene behind it is fogged (dimmed alone, a thick VFOG far off stood black against the fogged scene).
+                colour = lerp(fogColour * FogRecord[12].w, colour, heightT);
             }
         } else if (mode == 3) {
             colour = float3(0.0, 1.0, 0.0);

@@ -70,8 +70,8 @@ void CsMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane 
     const float sliceDxy = sliceLen * length(rayDir.xy);
     const bool splitSlice = sliceDz > 6.0 || (s_scatter > 0.0 && sliceLen > 18.0);
     float sigma = 0.0;
-    // With the field of the chunks, what lies past the frontier is whole to the froxels' far end: no horizon fade there (the
-    // outside never shows through, terrain, models or sky).
+    // With the field of the chunks, the layer past the frontier is kept to the froxels' far end: no horizon fade there (the
+    // outside's terrain and models never show through it).
     const bool chunks = ChunksFrontier();
     if (gs_wall != 0u && !(s_scatter > 0.0 && z0 >= slices.y * 0.96 && !chunks)) {
         if (splitSlice) {
@@ -97,15 +97,16 @@ void CsMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane 
     }
     // Where the wall is, for the VFOG that give way to it: none from the band's inner side, wholly 50 yards past it (0 where the
     // wall cannot reach: CullSources), over the sea level or, with the chunks, where the wall itself stands (to its top over
-    // the floor, at every height past the frontier: a VFOG above the wall is left whole, not cut into columns). With the
-    // chunks the other sources end at the frontier (SourceClip): the wall stands past it.
+    // the floor, the layer past the frontier: a VFOG above the wall is left whole, not cut into columns). With the
+    // chunks the other sources end in the layer past the frontier (SourceClip): the wall stands there.
     float wallBand = 0.0;
     float clip = 1.0;
     if (gs_wall != 0u && s_band.z > 0.0) {
         const float sd = FrontierDistance(p.xy, s_counts);
-        wallBand = WallCover(p, sd);
+        const float fade = FloorFade(dist, sliceDz);
+        wallBand = WallCover(p, sd, fade);
         if (chunks) {
-            clip = SourceClip(sd);
+            clip = SourceClip(p, sd, fade);
         }
     }
     float4 media = float4(0.0, 0.0, 0.0, 0.0);

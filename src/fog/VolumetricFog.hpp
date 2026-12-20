@@ -74,6 +74,7 @@ namespace wxl_modern_adt::fog::volumetric
         float topColour[3] = {};     ///< upper crest colour gradient
         float topColourMix = 0.0f;   ///< 0: uniform vertical colour
         float scatter = 0.0f;        ///< 0: legacy single-octave light; >0: 3-octave multiple scattering + powder
+        float outsideHeight = 1.0f;  ///< the field of the chunks: the layer past the frontier, the heights times this (row 33.w)
     };
 
     /// What the frame gives the volume.
@@ -241,7 +242,7 @@ namespace wxl_modern_adt::fog::volumetric
     float WallBand(const Params& params, const float (&p)[3]);
 
     /// The share of the other sources kept at world `p` (vfog_inject_density.hlsli SourceClip): with the chunks' frontier, all
-    /// from wall::kLiftStart inside it, none past it; 1 otherwise.
+    /// from wall::kLayerStart inside it, none past it; 1 otherwise.
     float SourceClip(const Params& params, const float (&p)[3]);
 
     /// The integrated volume of the plain wall and the sources: (r, g, b, T) per froxel, x first, then y, then z (vfog_inject

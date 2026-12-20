@@ -182,10 +182,10 @@ namespace
         Shape ignored;
         ignored.circles.push_back({0.0f, 0.0f, 10.0f});
         volumetric::Params params = volumetric::Make(v, look, ignored, grid, left, nullptr, nullptr, &ff);
-        Check(params.rows[33][2] == -1.0f && params.rows[33][3] == 0.0f && params.count == volumetric::kFixedRows + 1 &&
+        Check(params.rows[33][2] == -1.0f && params.rows[33][3] == 1.0f && params.count == volumetric::kFixedRows + 1 &&
                   params.rows[volumetric::kFixedRows][0] == nf.x0 && Near(params.rows[volumetric::kFixedRows][2], 1.0f / nf.step, 1.0e-6f) &&
                   params.rows[volumetric::kFixedRows][3] == static_cast<float>(kNativeFieldSide),
-              "the frontier as the field: one row (x0, y0, 1 / step, side), circles -1, the shapes left out");
+              "the frontier as the field: one row (x0, y0, 1 / step, side), circles -1, the shapes left out, the layer's height 1");
         volumetric::Pass passes[volumetric::kMaxPasses];
         const uint32_t count = volumetric::Describe(grid, false, passes, &ff);
         const auto sameVolume = [](const WXL_GxNativeInput& a, const WXL_GxNativeInput& b) { return a.texture == b.texture && a.reserved == b.reserved; };
@@ -253,8 +253,8 @@ namespace
         const float pastX = Corner(520) + 10.0f, deepX = Corner(521) + 250.0f, bandX = Corner(521) + 90.0f;
         const float top = look.fullHeight + look.fadeHeight;
         const float high[3] = {bandX, cam[1], top + 50.0f}, low[3] = {bandX, cam[1], 20.0f};
-        Check(sp.rows[17][3] == 1.0f && media(kept, pastX, 20.0f) == 0.0f && media(kept, pastX, top + 50.0f) == 0.0f,
-              "the twin: no VFOG past the frontier, at every height (the wall stands there)");
+        Check(sp.rows[17][3] == 1.0f && media(kept, pastX, 20.0f) == 0.0f && media(kept, pastX, top + 50.0f) > 0.0f,
+              "the twin: no VFOG in the layer past the frontier (the wall stands there), kept above it (no column cut)");
         Check(media(sp, deepX, 20.0f) > 0.0f && volumetric::SourceClip(sp, high) == 1.0f && volumetric::SourceClip(sp, low) == 1.0f,
               "deep inside and in the band two chunks or more in: the VFOG as it is");
         Check(volumetric::WallBand(sp, low) == 1.0f && media(sp, bandX, 20.0f) == 0.0f, "in the band under the wall's top: it gives way to the wall");
@@ -263,13 +263,13 @@ namespace
               "in the band above the wall's top: kept whole (no column cut out of it)");
         float last = 2.0f;
         bool falls = true;
-        for (float x = Corner(521) + kLiftStart + 5.0f; x >= Corner(521) - 5.0f; x -= 3.0f) {
-            const float p3[3] = {x, cam[1], top + 50.0f};
+        for (float x = Corner(521) + kLayerStart + 5.0f; x >= Corner(521) - 5.0f; x -= 3.0f) {
+            const float p3[3] = {x, cam[1], 20.0f};
             const float c = volumetric::SourceClip(sp, p3);
             falls = falls && c <= last + 1.0e-6f;
             last = c;
         }
-        Check(falls && last == 0.0f, "the clip falls smoothly to nothing at the frontier");
+        Check(falls && last == 0.0f, "in the layer, the clip falls smoothly to nothing at the frontier");
     }
 
     void Smooth()
@@ -393,16 +393,16 @@ namespace
         Check(HeightBlock(g, many.data(), many.size())[0] == kHeightsPerBlock && HeightBlock(g, many.data(), many.size()).size() * 4 <= WXL_GX_NATIVE_MAX_PARAM_BYTES,
               "a block holds at most kHeightsPerBlock cells, under the pass's 4 KiB");
 
-        // The density over the floor, the lift past the frontier.
+        // The density over the floor, the layer past the frontier.
         const Params p;
-        Check(Density(p, 100.0f, 60.0f, 0.0f, false) == Density(p, 100.0f, 60.0f), "no lift: over the sea level as before");
-        Check(Density(p, 100.0f, 40.0f, 50.0f, true) == 0.0f, "inside, under the floor (the ground, a liquid's surface): nothing");
+        Check(Density(p, 100.0f, 60.0f, 0.0f, false) == Density(p, 100.0f, 60.0f), "no floors: over the sea level as before");
+        Check(Density(p, 100.0f, 50.0f - kFloorFade - LeastStep(p) - 1.0f, 50.0f, true) == 0.0f && Density(p, 100.0f, 49.0f, 50.0f, true) > 0.0f, "inside, under the floor (the ground, a liquid's surface): nothing");
         Check(Near(Density(p, 100.0f, 70.0f, 50.0f, true), Density(p, 100.0f, 20.0f + p.seaLevel), 1.0e-6f), "inside, over the floor: as high over it");
         Check(Density(p, 100.0f, 50.0f + p.fullHeight + p.fadeHeight + 10.0f, 50.0f, true) == 0.0f, "inside, above the wall's top: nothing");
-        Check(Near(Density(p, -5.0f, 5000.0f, 50.0f, true), p.density, 1.0e-6f) && Near(Density(p, -5.0f, -200.0f, 50.0f, true), p.density, 1.0e-6f),
-              "past the frontier: whole at every height, under the floor too");
-        Check(Near(Density(p, 0.0f, 5000.0f, 50.0f, true), p.density, 1.0e-6f) && Density(p, kLiftStart + 1.0f, 5000.0f, 50.0f, true) == 0.0f,
-              "the lift: whole on the frontier, none two chunks inside it");
+        Check(Near(Density(p, -5.0f, 60.0f, 50.0f, true), p.density, 1.0e-6f) && Near(Density(p, -5.0f, -200.0f, 50.0f, true), p.density, 1.0e-6f),
+              "past the frontier: whole in the layer, under the floor too");
+        Check(Density(p, -5.0f, 50.0f + p.fullHeight + p.fadeHeight + 1.0f, 50.0f, true) == 0.0f && Density(p, 0.0f, 5000.0f, 50.0f, true) == 0.0f,
+              "past the frontier, above the layer's top: nothing (the sky stays open)");
 
         // The floor in the texture's second channel.
         float worst = 0.0f;
@@ -446,8 +446,8 @@ namespace
         f.lift = true;
         const March lifted = MarchRay(f, p, cam, up, 1.0e9f, 0.5f);
         const March plain = MarchRay(flat, p, cam, up, 1.0e9f, 0.5f);
-        Check(lifted.depth > kOpaqueDepth * 0.9f, "looking up over the ring: the sky past the frontier is hidden");
-        Check(plain.depth < lifted.depth, "the wall's height alone leaves it seen");
+        Check(lifted.depth < kOpaqueDepth * 0.5f, "looking up over the ring: the sky past the frontier stays open");
+        Check(std::fabs(plain.depth - lifted.depth) < 1.0e-4f, "over the floor, the layer is the wall's own height: nothing climbs past it");
         // Toward the other side of the ring, level: the outside never shows.
         const float east[3] = {1.0f, 0.0f, 0.0f};
         Check(MarchRay(f, p, cam, east, 1.0e9f, 0.5f).depth > kOpaqueDepth * 0.9f, "looking out level: hidden");
@@ -459,13 +459,42 @@ namespace
         params.rows[33][2] = -1.0f;
         params.field = &f;
         params.floors = &g;
-        // 100 yards inside the ring's inner side: past the lift's start (two chunks).
-        const float under[3] = {Corner(607), Corner(605), 45.0f}, over[3] = {Corner(607), Corner(605), 55.0f};
+        // 100 yards inside the ring's inner side: before the layer's start (two chunks).
+        const float under[3] = {Corner(607), Corner(605), 40.0f}, over[3] = {Corner(607), Corner(605), 55.0f};
         const float high[3] = {Corner(610) + 10.0f, Corner(605), 2000.0f}, outside[3] = {Corner(640), Corner(605), 3000.0f};
+        const float layer[3] = {Corner(610) + 10.0f, Corner(605), 60.0f}, dip[3] = {Corner(615), Corner(605), 0.0f};
         Check(volumetric::PlainDensity(params, under) == 0.0f && volumetric::PlainDensity(params, over) > 0.0f, "the twin: nothing under the floor, the wall over it");
-        Check(Near(volumetric::PlainDensity(params, high), p.density, 1.0e-6f) && Near(volumetric::PlainDensity(params, outside), p.density, 1.0e-6f),
-              "the twin: past the frontier, whole at every height, far outside too");
-        Check(volumetric::WallBand(params, high) == 1.0f && volumetric::WallBand(params, under) == 0.0f, "the twin's band: past at every height, none under the floor");
+        Check(Near(volumetric::PlainDensity(params, layer), p.density, 1.0e-6f) && Near(volumetric::PlainDensity(params, dip), p.density, 1.0e-6f) &&
+                  volumetric::PlainDensity(params, high) == 0.0f && volumetric::PlainDensity(params, outside) == 0.0f,
+              "the twin: past the frontier a layer on the terrain (whole in it and under the floor), the sky above it open");
+        Check(volumetric::WallBand(params, layer) == 1.0f && volumetric::WallBand(params, high) == 0.0f && volumetric::WallBand(params, under) == 0.0f,
+              "the twin's band: the layer past the frontier, not above it, none under the floor inside");
+
+        // The layer's height past the frontier (row 33.w, the style's wallOutsideHeight): twice the band's heights.
+        const float atop[3] = {Corner(615), Corner(605), 50.0f + p.fullHeight + 0.5f * p.fadeHeight};
+        const float before = volumetric::PlainDensity(params, atop);
+        params.rows[33][3] = 2.0f;
+        const float twice = volumetric::PlainDensity(params, atop);
+        params.rows[33][3] = 0.0f;
+        Check(before < 0.6f * p.density && twice > 0.95f * p.density, "wallOutsideHeight 2: the layer past the frontier twice the band's heights");
+
+        // No step at the floor (the froxels caught it a cell here and there: flickering lines where the floor cuts through a
+        // mountain): the density climbing through the floor inside the band changes at most 6 % of the wall a quarter yard.
+        float worst = 0.0f, prev = -1.0f, worstMarch = 0.0f, prevMarch = -1.0f;
+        for (float z = 20.0f; z <= 60.0f; z += 0.25f) {
+            const float q[3] = {Corner(607), Corner(605), z};
+            const float d = volumetric::PlainDensity(params, q);
+            const float m = Density(p, 100.0f, z, 50.0f, true);
+            if (prev >= 0.0f) {
+                worst = std::fmax(worst, std::fabs(d - prev));
+                worstMarch = std::fmax(worstMarch, std::fabs(m - prevMarch));
+            }
+            prev = d, prevMarch = m;
+        }
+        char line[200];
+        std::snprintf(line, sizeof line, "through the floor: the twin's largest change a quarter yard %.4f, the march's %.4f (the wall %.3f a yard)", worst,
+                      worstMarch, p.density);
+        Check(worst <= 0.06f * p.density && worstMarch <= 0.06f * p.density && prev > 0.0f, line);
     }
 }
 

@@ -53,7 +53,7 @@ namespace wxl_modern_adt::fog::wall
         uint32_t width = 0, height = 0;
         std::vector<float> values;
         /// The "chunks" frontier: the fog's floor at each sample (FogWallChunks.hpp HeightGrid; empty: the sea level), and
-        /// the fog whole at every height from kLiftYards inside the frontier on (Density). Off: the wall over the sea level.
+        /// past the frontier a layer lying on the terrain (Density). Off: the wall over the sea level.
         std::vector<float> floors;
         bool lift = false;
 
@@ -108,11 +108,17 @@ namespace wxl_modern_adt::fog::wall
     /// The fog's density at a point `distance` yards inside the frontier and `z` high (over the sea level).
     float Density(const Params& p, float distance, float z);
     /// The same over the floor `floor`; `lift` (the "chunks" frontier): nothing under the floor (the ground, a liquid's
-    /// surface), and the height's limit lifted from kLiftStart inside the frontier to it (whole at every height past it).
+    /// surface) inside the frontier; past it the fog is a layer lying on the terrain: the same heights over the floor, and
+    /// whole under the floor too (the dips of the ground under a chunk's mean), faded in from kLayerStart inside the
+    /// frontier. The sky above it stays open.
     float Density(const Params& p, float distance, float z, float floor, bool lift);
-    /// Yards inside the frontier from which the lift starts, a smoothstep to the frontier: what lies past it never shows,
-    /// terrain, models or sky. Two chunks, so the rise is soft over the field's smoothed edge: a chosen value.
-    inline constexpr float kLiftStart = 66.666664f;
+    /// Yards inside the frontier from which the layer past it fades in (a smoothstep to the frontier). Two chunks, so the
+    /// change is soft over the field's smoothed edge: a chosen value.
+    inline constexpr float kLayerStart = 66.666664f;
+    /// Yards under the floor over which the fog fades out (never a step at the floor, which the march's steps and the
+    /// froxels caught a sample here and there: flickering lines where the floor cuts through the terrain). The march adds
+    /// its least step, the froxels their own height (vfog_inject_density.hlsli FloorFade). A chosen value.
+    inline constexpr float kFloorFade = 8.0f;
 
     /// What the march gives a ray: the optical depth and the depth-weighted distance of the fog along it (its colour is the
     /// height fog's colour there).

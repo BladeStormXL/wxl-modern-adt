@@ -75,11 +75,36 @@ namespace wxl_modern_adt::fog::volumetric
         float SliceOf(float z, const Params& p) { return std::log(std::max(z, 1.0e-4f) / p.rows[22][0]) * p.rows[22][3] * p.rows[21][2]; }
     }
 
+    namespace
+    {
+        /// The chunks' layer past the frontier (vfog_inject_density.hlsli PastShare, LayerScale, HeightCover).
+        float PastShare(const Params& params, float s) { return params.rows[33][2] < -0.5f ? Smoothstep(wall::kLayerStart, 0.0f, s) : 0.0f; }
+        float LayerScale(const Params& params, float past)
+        {
+            const float w = params.rows[33][3] > 0.0f ? std::max(params.rows[33][3], 0.05f) : 1.0f;   // 0: not set, the band's own
+            return params.rows[33][2] < -0.5f ? 1.0f + (w - 1.0f) * past : 1.0f;
+        }
+        float HeightCover(const Params& params, float zAbove, float scale, float under)
+        {
+            const float* height = params.rows[24];
+            const float full = height[0] * scale;
+            const float top = (height[0] + height[1]) * scale * (1.0f + 0.45f * std::clamp(params.rows[18][3], 0.0f, 1.0f));
+            // Under the floor faded out over kFloorFade (the program adds the froxel's own height, FloorFade).
+            return zAbove >= 0.0f ? 1.0f - Smoothstep(full, std::max(top, full + 1.0f), zAbove)
+                                  : std::max(under, Smoothstep(-wall::kFloorFade, 0.0f, zAbove));
+        }
+        float FloorOf(const Params& params, const float (&p)[3])
+        {
+            return params.floors ? params.floors->At(p[0], p[1], params.rows[23][3]) : params.rows[23][3];
+        }
+    }
+
     float PlainDensity(const Params& params, const float (&p)[3])
     {
         const float* band = params.rows[23];
         const float* height = params.rows[24];
-        // The field of the chunks (row 33's circles -1): over the chunks' floors, whole at every height past the frontier.
+        // The field of the chunks (row 33's circles -1): over the chunks' floors, past the frontier a layer lying on the
+        // terrain (row 33.w times the wall's heights), whole under the floor there too.
         const bool chunks = params.rows[33][2] < -0.5f;
         if (!chunks && p[2] < band[3])
             return 0.0f;
@@ -87,11 +112,13 @@ namespace wxl_modern_adt::fog::volumetric
         const float s = FrontierOf(params, p[0], p[1]);
         if (s > band[0])
             return 0.0f;
-        const float floor = chunks && params.floors ? params.floors->At(p[0], p[1], band[3]) : band[3];
+        const float floor = chunks ? FloorOf(params, p) : band[3];
         const float o = Smoothstep(band[0], -band[1], s);
-        float h = 1.0f - Smoothstep(height[0], height[0] + height[1], p[2] - floor);
-        if (chunks)
-            h = std::max(p[2] >= floor ? h : 0.0f, Smoothstep(wall::kLiftStart, 0.0f, s));
+        const float past = PastShare(params, s);
+        const float scale = LayerScale(params, past);
+        float h = 1.0f - Smoothstep(height[0] * scale, (height[0] + height[1]) * scale, p[2] - floor);
+        if (chunks && p[2] < floor)
+            h *= std::max(past, Smoothstep(-wall::kFloorFade, 0.0f, p[2] - floor));
         const float cover = band[2] * o * h;
         return cover;
     }
@@ -111,20 +138,17 @@ namespace wxl_modern_adt::fog::volumetric
         if (!chunks)
             return p[2] < band[3] ? 0.0f : inBand;
         // With the chunks, where the wall itself stands (vfog_inject_density.hlsli WallCover): to its crest's top over the
-        // floor, whole past the frontier; a VFOG above the wall is left whole.
-        const float* height = params.rows[24];
-        const float floor = params.floors ? params.floors->At(p[0], p[1], band[3]) : band[3];
-        const float zAbove = p[2] - floor;
-        const float top = (height[0] + height[1]) * (1.0f + 0.45f * std::clamp(params.rows[18][3], 0.0f, 1.0f));
-        const float h = zAbove >= 0.0f ? 1.0f - Smoothstep(height[0], std::max(top, height[0] + 1.0f), zAbove) : 0.0f;
-        return inBand * std::max(h, Smoothstep(wall::kLiftStart, 0.0f, s));
+        // floor, the layer's past the frontier (under the floor there too); a VFOG above it is left whole.
+        const float past = PastShare(params, s);
+        return inBand * HeightCover(params, p[2] - FloorOf(params, p), LayerScale(params, past), past);
     }
 
     float SourceClip(const Params& params, const float (&p)[3])
     {
         if (!(params.rows[33][2] < -0.5f) || !(params.rows[23][2] > 0.0f))
             return 1.0f;
-        return Smoothstep(0.0f, wall::kLiftStart, FrontierOf(params, p[0], p[1]));
+        const float past = PastShare(params, FrontierOf(params, p[0], p[1]));
+        return 1.0f - past * HeightCover(params, p[2] - FloorOf(params, p), LayerScale(params, past), 1.0f);
     }
 
     void SourceMedia(const Params& params, const float (&rel)[3], const float (&dir)[3], float viewZ, float viewCos, float (&out)[4])
@@ -132,7 +156,7 @@ namespace wxl_modern_adt::fog::volumetric
         out[0] = out[1] = out[2] = out[3] = 0.0f;
         const float* camera = params.rows[20];
         const float p[3] = {camera[0] + rel[0], camera[1] + rel[1], camera[2] + rel[2]};
-        // With the chunks' frontier, nothing past it (the wall stands there): vfog_inject's clip of the sources.
+        // With the chunks' frontier, nothing in the layer past it (the wall stands there): vfog_inject's clip of the sources.
         const float clip = SourceClip(params, p);
         if (!(clip > 0.0f))
             return;
