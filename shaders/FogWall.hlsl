@@ -13,9 +13,9 @@
 // scale, decode bias); c23 (inside, outside, density, reach); c24 (full height, fade height, least step, 1: the record's
 // colour, 0: c25's); c25 the colour without a record; c26 (jitter offset, the debug view: 1 magenta, 2 the march's numbers,
 // the pixel's offset: the probe draws one screen pixel into a 1x1 target); c27 (the veil: a uniform fog over everything, 0..1,
-// after a jump of the camera out of the wall; 1: the floors of the "chunks" frontier, the field's second channel, and the
-// fog whole past the frontier at every height, 0: over the sea level, the rays going down stopped on it; the floor's decode
-// scale and bias). Samplers: 0 the depth (point), 1 the field (linear, clamped: G16R16, r the distance, g the floor).
+// after a jump of the camera out of the wall; above 0.5: the floors of the "chunks" frontier, the field's second channel,
+// past the frontier a layer on the terrain faded in from this many yards inside it (kLayerStart), 0: over the sea level,
+// the rays going down stopped on it; the floor's decode scale and bias). Samplers: 0 the depth (point), 1 the field (linear, clamped: G16R16, r the distance, g the floor).
 
 #if VERTEX
 
