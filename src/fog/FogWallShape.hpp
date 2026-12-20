@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include "fog/FarClip.hpp"
+
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -50,10 +52,16 @@ namespace wxl_modern_adt::fog::wall
         float x0 = 0.0f, y0 = 0.0f, step = 1.0f;
         uint32_t width = 0, height = 0;
         std::vector<float> values;
+        /// The "chunks" frontier: the fog's floor at each sample (FogWallChunks.hpp HeightGrid; empty: the sea level), and
+        /// past the frontier a layer lying on the terrain (Density). Off: the wall over the sea level.
+        std::vector<float> floors;
+        bool lift = false;
 
         bool Empty() const { return values.empty(); }
         /// Bilinear between the four samples around (x, y), clamped at the edges (as the texture's CLAMP address reads it).
         float At(float x, float y) const;
+        /// The floor there, the same way; `fallback` without floors.
+        float FloorAt(float x, float y, float fallback) const;
     };
 
     /// The shape's bounds widened by `margin` yards on each side, sampled every `leastStep` yards or coarser so neither side
@@ -65,6 +73,12 @@ namespace wxl_modern_adt::fog::wall
     inline constexpr float kSpan = 2048.0f;
     uint16_t Encode(float distance);
     float Decode(uint16_t value);
+    /// The floor in the texture's second channel: h = value / 65535 * kFloorSpan * 2 - kFloorSpan (an eighth of a yard).
+    inline constexpr float kFloorSpan = 4096.0f;
+    uint16_t EncodeFloor(float height);
+    float DecodeFloor(uint16_t value);
+    /// The field's texels (G16R16: the distance in the low half, the floor in the high half; `fallback` without floors).
+    std::vector<uint32_t> Texels(const Field& field, float fallback);
 
     /// The wall's numbers (all chosen values).
     struct Params
@@ -72,11 +86,17 @@ namespace wxl_modern_adt::fog::wall
         float inside = 150.0f;      ///< yards inside the frontier where the fog starts
         float outside = 0.0f;       ///< yards past it where it is whole (0: on it)
         float density = 0.06f;      ///< its whole density, per yard (exp(-0.06 x 50): 5 % left 50 yards into it)
-        float reach = 1200.0f;      ///< yards marched along a ray at most (the sky's rays: this far)
+        /// Yards marched along a ray at most (the sky's rays: this far): the world's far clip, the player's view distance
+        /// (fog/FarClip.hpp FarOf, set each frame); kFallbackFar until a frame gives one.
+        float reach = kFallbackFar;
         float seaLevel = 0.0f;      ///< heights are measured from here; a ray going down stops on it
         float fullHeight = 200.0f;  ///< whole up to this height above the sea level
         float fadeHeight = 300.0f;  ///< then gone over this many yards more
     };
+
+    /// The margin the field is baked with around the shape: the band's inside, the farthest reach the client allows
+    /// (kFarCeiling: the view distance slider at its end, so a move of the slider never bakes it again) and 64 yards more.
+    inline float BakeMargin(const Params& p) { return p.inside + kFarCeiling + 64.0f; }
 
     /// The march's least step: the band (inside + outside) over 8, at least a yard.
     float LeastStep(const Params& p);
@@ -85,8 +105,20 @@ namespace wxl_modern_adt::fog::wall
     /// The march stops once the optical depth passes this (exp(-7): 0.09 % of the scene left).
     inline constexpr float kOpaqueDepth = 7.0f;
 
-    /// The fog's density at a point `distance` yards inside the frontier and `z` high.
+    /// The fog's density at a point `distance` yards inside the frontier and `z` high (over the sea level).
     float Density(const Params& p, float distance, float z);
+    /// The same over the floor `floor`; `lift` (the "chunks" frontier): nothing under the floor (the ground, a liquid's
+    /// surface) inside the frontier; past it the fog is a layer lying on the terrain: the same heights over the floor, and
+    /// whole under the floor too (the dips of the ground under a chunk's mean), faded in from kLayerStart inside the
+    /// frontier. The sky above it stays open.
+    float Density(const Params& p, float distance, float z, float floor, bool lift);
+    /// Yards inside the frontier from which the layer past it fades in (a smoothstep to the frontier). Two chunks, so the
+    /// change is soft over the field's smoothed edge: a chosen value.
+    inline constexpr float kLayerStart = 66.666664f;
+    /// Yards under the floor over which the fog fades out (never a step at the floor, which the march's steps and the
+    /// froxels caught a sample here and there: flickering lines where the floor cuts through the terrain). The march adds
+    /// its least step, the froxels their own height (vfog_inject_density.hlsli FloorFade). A chosen value.
+    inline constexpr float kFloorFade = 8.0f;
 
     /// What the march gives a ray: the optical depth and the depth-weighted distance of the fog along it (its colour is the
     /// height fog's colour there).

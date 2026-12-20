@@ -62,23 +62,63 @@ namespace wxl_modern_adt::fog::volumetric
             return shape;
         }
 
+        /// The frontier's signed distance as the program reads it (volumetric.hlsli FrontierDistance): the field of the chunks
+        /// (row 33's circles -1: the twin's own copy of what vfog_frontier writes, far inside without one), else the shapes.
+        float FrontierOf(const Params& params, float x, float y)
+        {
+            if (params.rows[33][2] < -0.5f)
+                return params.field ? params.field->At(x, y) : 1.0e30f;
+            return wall::SignedDistance(ShapeOf(params), x, y);
+        }
+
         float SliceDepth(float s, const Params& p) { return p.rows[22][0] * std::exp(s / p.rows[21][2] * p.rows[22][2]); }
         float SliceOf(float z, const Params& p) { return std::log(std::max(z, 1.0e-4f) / p.rows[22][0]) * p.rows[22][3] * p.rows[21][2]; }
+    }
+
+    namespace
+    {
+        /// The chunks' layer past the frontier (vfog_inject_density.hlsli PastShare, LayerScale, HeightCover).
+        float PastShare(const Params& params, float s) { return params.rows[33][2] < -0.5f ? Smoothstep(wall::kLayerStart, 0.0f, s) : 0.0f; }
+        float LayerScale(const Params& params, float past)
+        {
+            const float w = params.rows[33][3] > 0.0f ? std::max(params.rows[33][3], 0.05f) : 1.0f;   // 0: not set, the band's own
+            return params.rows[33][2] < -0.5f ? 1.0f + (w - 1.0f) * past : 1.0f;
+        }
+        float HeightCover(const Params& params, float zAbove, float scale, float under)
+        {
+            const float* height = params.rows[24];
+            const float full = height[0] * scale;
+            const float top = (height[0] + height[1]) * scale * (1.0f + 0.45f * std::clamp(params.rows[18][3], 0.0f, 1.0f));
+            // Under the floor faded out over kFloorFade (the program adds the froxel's own height, FloorFade).
+            return zAbove >= 0.0f ? 1.0f - Smoothstep(full, std::max(top, full + 1.0f), zAbove)
+                                  : std::max(under, Smoothstep(-wall::kFloorFade, 0.0f, zAbove));
+        }
+        float FloorOf(const Params& params, const float (&p)[3])
+        {
+            return params.floors ? params.floors->At(p[0], p[1], params.rows[23][3]) : params.rows[23][3];
+        }
     }
 
     float PlainDensity(const Params& params, const float (&p)[3])
     {
         const float* band = params.rows[23];
         const float* height = params.rows[24];
-        if (p[2] < band[3])
+        // The field of the chunks (row 33's circles -1): over the chunks' floors, past the frontier a layer lying on the
+        // terrain (row 33.w times the wall's heights), whole under the floor there too.
+        const bool chunks = params.rows[33][2] < -0.5f;
+        if (!chunks && p[2] < band[3])
             return 0.0f;
         // The frontier as the program reads it (circles, then polygons; the union the deepest part).
-        const wall::Shape shape = ShapeOf(params);
-        const float s = wall::SignedDistance(shape, p[0], p[1]);
+        const float s = FrontierOf(params, p[0], p[1]);
         if (s > band[0])
             return 0.0f;
+        const float floor = chunks ? FloorOf(params, p) : band[3];
         const float o = Smoothstep(band[0], -band[1], s);
-        const float h = 1.0f - Smoothstep(height[0], height[0] + height[1], p[2] - band[3]);
+        const float past = PastShare(params, s);
+        const float scale = LayerScale(params, past);
+        float h = 1.0f - Smoothstep(height[0] * scale, (height[0] + height[1]) * scale, p[2] - floor);
+        if (chunks && p[2] < floor)
+            h *= std::max(past, Smoothstep(-wall::kFloorFade, 0.0f, p[2] - floor));
         const float cover = band[2] * o * h;
         return cover;
     }
@@ -86,25 +126,44 @@ namespace wxl_modern_adt::fog::volumetric
     float WallBand(const Params& params, const float (&p)[3])
     {
         const float* band = params.rows[23];
-        if (!(band[2] > 0.0f) || p[2] < band[3])
+        const bool chunks = params.rows[33][2] < -0.5f;
+        if (!(band[2] > 0.0f))
             return 0.0f;
-        if (!(params.rows[33][2] > 0.0f) && !(params.rows[33][3] > 0.0f))
+        if (params.rows[33][2] == 0.0f && !(params.rows[33][3] > 0.0f))
             return 0.0f;
-        const wall::Shape shape = ShapeOf(params);
-        const float s = wall::SignedDistance(shape, p[0], p[1]);
-        return s > band[0] ? 0.0f : Smoothstep(band[0], band[0] - 50.0f, s);
+        const float s = FrontierOf(params, p[0], p[1]);
+        if (s > band[0])
+            return 0.0f;
+        const float inBand = Smoothstep(band[0], band[0] - 50.0f, s);
+        if (!chunks)
+            return p[2] < band[3] ? 0.0f : inBand;
+        // With the chunks, where the wall itself stands (vfog_inject_density.hlsli WallCover): to its crest's top over the
+        // floor, the layer's past the frontier (under the floor there too); a VFOG above it is left whole.
+        const float past = PastShare(params, s);
+        return inBand * HeightCover(params, p[2] - FloorOf(params, p), LayerScale(params, past), past);
+    }
+
+    float SourceClip(const Params& params, const float (&p)[3])
+    {
+        if (!(params.rows[33][2] < -0.5f) || !(params.rows[23][2] > 0.0f))
+            return 1.0f;
+        const float past = PastShare(params, FrontierOf(params, p[0], p[1]));
+        return 1.0f - past * HeightCover(params, p[2] - FloorOf(params, p), LayerScale(params, past), 1.0f);
     }
 
     void SourceMedia(const Params& params, const float (&rel)[3], const float (&dir)[3], float viewZ, float viewCos, float (&out)[4])
     {
         out[0] = out[1] = out[2] = out[3] = 0.0f;
+        const float* camera = params.rows[20];
+        const float p[3] = {camera[0] + rel[0], camera[1] + rel[1], camera[2] + rel[2]};
+        // With the chunks' frontier, nothing in the layer past it (the wall stands there): vfog_inject's clip of the sources.
+        const float clip = SourceClip(params, p);
+        if (!(clip > 0.0f))
+            return;
         // A VFOG gives way to the wall in its band (row 17.w).
         float give = 1.0f;
-        if (params.rows[17][3] > 0.0f) {
-            const float* camera = params.rows[20];
-            const float p[3] = {camera[0] + rel[0], camera[1] + rel[1], camera[2] + rel[2]};
+        if (params.rows[17][3] > 0.0f)
             give = 1.0f - params.rows[17][3] * WallBand(params, p);
-        }
         const float* src = params.rows[34];
         const int mode = static_cast<int>(src[3]);
         if (mode <= 0)
@@ -199,9 +258,11 @@ namespace wxl_modern_adt::fog::volumetric
                 out[ch] += colour[ch] * sigma;
             out[3] += sigma;
         }
+        for (float& v : out)
+            v *= clip;
     }
 
-    std::vector<float> PlainVolume(const Params& params, const Grid& grid)
+    std::vector<float> PlainMedia(const Params& params, const Grid& grid)
     {
         std::vector<float> out(static_cast<size_t>(grid.x) * grid.y * grid.z * 4);
         const float* lens = params.rows[15];
@@ -223,34 +284,111 @@ namespace wxl_modern_adt::fog::volumetric
                     for (int c = 0; c < 3; ++c)
                         unit[c] = dir[c] / n;
                 }
-                float gathered[3] = {}, left = 1.0f, nearZ = params.rows[22][0];
                 for (uint32_t s = 0; s < grid.z; ++s) {
+                    // The froxel's point: its slice moved by the jitter (vfog_inject.hlsl).
                     const float z = SliceDepth(s + jitter, params);
                     const float rel[3] = {dir[0] * z, dir[1] * z, dir[2] * z};
                     const float p[3] = {camera[0] + rel[0], camera[1] + rel[1], camera[2] + rel[2]};
                     const float sigma = PlainDensity(params, p);
                     float extra[4];
                     SourceMedia(params, rel, unit, z, 1.0f / k, extra);
-                    // The media as stored (halves), then the step of vfog_integrate.
-                    const float sh = Half(sigma + extra[3]);
-                    float media[3];
+                    float* o = &out[((static_cast<size_t>(s) * grid.y + j) * grid.x + i) * 4];
                     for (int c = 0; c < 3; ++c)
-                        media[c] = Half((debugWall ? (c == 0 ? 1.0f : 0.0f) : plain[c]) * sigma + extra[c]);
+                        o[c] = (debugWall ? (c == 0 ? 1.0f : 0.0f) : plain[c]) * sigma + extra[c];
+                    o[3] = sigma + extra[3];
+                }
+            }
+        return out;
+    }
+
+    void BlendHistory(const Params& params, const Grid& grid, std::vector<float>& media, const std::vector<float>& before)
+    {
+        const float weight = params.rows[29][3];
+        if (!(weight > 0.0f) || before.size() != media.size())
+            return;
+        const float* lens = params.rows[15];
+        const float* camera = params.rows[20];
+        const float* slices = params.rows[22];
+        for (uint32_t s = 0; s < grid.z; ++s)
+            for (uint32_t j = 0; j < grid.y; ++j)
+                for (uint32_t i = 0; i < grid.x; ++i) {
+                    const float wx = (i + 0.5f) / grid.x, wy = (j + 0.5f) / grid.y;
+                    const float ray[3] = {(wx * 2.0f - 1.0f) / lens[0], (1.0f - wy * 2.0f) / lens[1], 1.0f};
+                    // The cell's centre (vfog_inject.hlsl): its media stands for the whole cell.
+                    const float z = SliceDepth(s + 0.5f, params);
+                    float old[3];
+                    for (int c = 0; c < 3; ++c)
+                        old[c] = camera[c] + (ray[0] * params.rows[17][c] + ray[1] * params.rows[18][c] + ray[2] * params.rows[19][c]) * z -
+                                 params.rows[29][c];
+                    float view[3];
+                    for (int c = 0; c < 3; ++c)
+                        view[c] = old[0] * params.rows[30][c] + old[1] * params.rows[31][c] + old[2] * params.rows[32][c];
+                    if (!(view[2] > slices[0]))
+                        continue;
+                    const float u = (view[0] / view[2] * lens[0] + 1.0f) * 0.5f, v = (1.0f - view[1] / view[2] * lens[1]) * 0.5f;
+                    // Its slice coordinate over the slices: the frame before's cell k at k + 0.5, its texel's centre.
+                    const float w = SliceOf(view[2], params) / grid.z;
+                    if (!(u > 0.0f && v > 0.0f && w > 0.0f && u < 1.0f && v < 1.0f && w < 1.0f))
+                        continue;
+                    // Trilinear between the texels' centres, clamped (volumetric.hlsli LoadVolume).
+                    const float c[3] = {u * grid.x - 0.5f, v * grid.y - 0.5f, w * grid.z - 0.5f};
+                    const uint32_t n[3] = {grid.x, grid.y, grid.z};
+                    int i0[3];
+                    float f[3];
+                    for (int a = 0; a < 3; ++a) {
+                        const float cc = std::clamp(c[a], 0.0f, static_cast<float>(n[a] - 1));
+                        i0[a] = std::min(static_cast<int>(cc), static_cast<int>(n[a]) - 1);
+                        f[a] = cc - static_cast<float>(i0[a]);
+                    }
+                    float history[4] = {};
+                    for (int k = 0; k < 8; ++k) {
+                        float wk = 1.0f;
+                        int idx[3];
+                        for (int a = 0; a < 3; ++a) {
+                            const int o = (k >> a) & 1;
+                            idx[a] = std::min(i0[a] + o, static_cast<int>(n[a]) - 1);
+                            wk *= o ? f[a] : 1.0f - f[a];
+                        }
+                        const float* t = &before[((static_cast<size_t>(idx[2]) * grid.y + idx[1]) * grid.x + idx[0]) * 4];
+                        for (int ch = 0; ch < 4; ++ch)
+                            history[ch] += wk * t[ch];
+                    }
+                    float* m = &media[((static_cast<size_t>(s) * grid.y + j) * grid.x + i) * 4];
+                    for (int ch = 0; ch < 4; ++ch)
+                        m[ch] = Half(m[ch] + (history[ch] - m[ch]) * weight);
+                }
+    }
+
+    std::vector<float> Integrate(const Params& params, const Grid& grid, const std::vector<float>& media)
+    {
+        std::vector<float> out(media.size());
+        const float* lens = params.rows[15];
+        for (uint32_t j = 0; j < grid.y; ++j)
+            for (uint32_t i = 0; i < grid.x; ++i) {
+                const float wx = (i + 0.5f) / grid.x, wy = (j + 0.5f) / grid.y;
+                const float ray[3] = {(wx * 2.0f - 1.0f) / lens[0], (1.0f - wy * 2.0f) / lens[1], 1.0f};
+                const float k = std::sqrt(ray[0] * ray[0] + ray[1] * ray[1] + 1.0f);
+                float gathered[3] = {}, left = 1.0f, nearZ = params.rows[22][0];
+                for (uint32_t s = 0; s < grid.z; ++s) {
+                    const size_t at = ((static_cast<size_t>(s) * grid.y + j) * grid.x + i) * 4;
+                    // The media as stored (halves), then the step of vfog_integrate.
+                    const float sh = Half(media[at + 3]);
                     const float farZ = SliceDepth(s + 1.0f, params);
                     const float d = (farZ - nearZ) * k;
                     nearZ = farZ;
                     if (sh > 1.0e-7f) {
                         const float through = std::exp(-sh * d);
                         for (int c = 0; c < 3; ++c)
-                            gathered[c] += left * media[c] * (1.0f - through) / sh;
+                            gathered[c] += left * Half(media[at + c]) * (1.0f - through) / sh;
                         left *= through;
                     }
-                    float* o = &out[((static_cast<size_t>(s) * grid.y + j) * grid.x + i) * 4];
-                    o[0] = Half(gathered[0]), o[1] = Half(gathered[1]), o[2] = Half(gathered[2]), o[3] = Half(left);
+                    out[at + 0] = Half(gathered[0]), out[at + 1] = Half(gathered[1]), out[at + 2] = Half(gathered[2]), out[at + 3] = Half(left);
                 }
             }
         return out;
     }
+
+    std::vector<float> PlainVolume(const Params& params, const Grid& grid) { return Integrate(params, grid, PlainMedia(params, grid)); }
 
     bool PlainPixel(const Params& params, const Grid& grid, const std::vector<float>& volume, float x, float y, float raw, float (&out)[4])
     {

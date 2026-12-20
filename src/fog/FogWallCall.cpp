@@ -25,6 +25,11 @@ namespace wxl_modern_adt::fog
         /// The frame whose wall is drawn (once a frame: at FFX::Finish, else at the world's end).
         uint32_t g_wallFrame = ~0u;
 
+        /// The world's far clip (the player's view distance): wxl.scene.fog's viewDistance (World::s_farClip after
+        /// RetailViewDistance), else the day and night code's; 0 when neither holds one. The froxels end there and the wall
+        /// marches that far (fog/FarClip.hpp FarOf).
+        float FarClipOf(const WXL_SceneFogState& state) { return state.viewDistance > 0.0f ? state.viewDistance : state.farClip; }
+
         /// The fog wall over the whole world, at its end (fog/FogWall.hpp): the scene's depth, this frame's record for its
         /// colour (else the client's fog colour).
         /// The fog wall as the volumetric fog of a renderer of the GX stream: its passes written now. `onDevice`: the
@@ -95,6 +100,8 @@ namespace wxl_modern_adt::fog
             f.underwater = UnderwaterLiquid() != 0;
             f.held = g_heldThisFrame;
             f.where = where;
+            f.farClip = FarClipOf(state);
+            const float farEnd = volumetric::FarOf(f.farClip);
             // The other sources: the map's VFOG and liquid fog volumes near the camera, on a world lit by the
             // retail tables, not under a liquid (as their Direct3D 9 passes).
             static volumetric::Sources s_sources;
@@ -110,7 +117,7 @@ namespace wxl_modern_adt::fog
             if (mode && !f.underwater && RetailServed()) {
                 const styles::Style& style = styles::Shown();
                 s_sources.mode = mode;
-                volume::NativeSources(f.camera, style, s_sources);
+                volume::NativeSources(f.camera, farEnd, style, s_sources);
                 NativeLiquids(camera, style, s_sources);
                 s_sources.anisotropy = style.vfogAnisotropy;
                 s_sources.sunStrength = style.vfogLight;
@@ -189,6 +196,7 @@ namespace wxl_modern_adt::fog
             f.mapId = MapId();
             f.underwater = UnderwaterLiquid() != 0;
             f.held = g_heldThisFrame;
+            f.farClip = FarClipOf(state);
             wall::Draw(f);
         }
     }

@@ -37,6 +37,8 @@ namespace wxl_modern_adt::fog::styles
         std::string g_current = "retail";
         uint64_t g_lastTold = 0;
         uint32_t g_untold = 0;
+        Frontier g_frontier = Frontier::File;
+        int g_frontierRule = -2;   // -2: none chosen yet
 
         std::string FilePath()
         {
@@ -62,15 +64,15 @@ namespace wxl_modern_adt::fog::styles
                 s.wallTopColourMix == d.wallTopColourMix && s.wallScatter == d.wallScatter && s.vfogDensity == d.vfogDensity &&
                 s.vfogNoise == d.vfogNoise && s.vfogNoiseScale == d.vfogNoiseScale && s.vfogLight == d.vfogLight &&
                 s.vfogAnisotropy == d.vfogAnisotropy && s.vfogInWall == d.vfogInWall && s.liquidFogDensity == d.liquidFogDensity &&
-                s.liquidFogNoise == d.liquidFogNoise)
+                s.liquidFogNoise == d.liquidFogNoise && s.wallOutsideHeight == d.wallOutsideHeight)
                 return "the wall and the volumes as shipped";
-            char text[800];
+            char text[860];
             std::snprintf(text, sizeof text,
-                          "the volumetric wall: density x%.3g, height x%.3g (fade x%.3g, wave %.2f), noise %.2f over %.0f yd, detail %.2f, "
+                          "the volumetric wall: density x%.3g, height x%.3g (fade x%.3g, wave %.2f, past the frontier x%.3g), noise %.2f over %.0f yd, detail %.2f, "
                           "wind (%.1f, %.1f, %.1f) yd/s, light %.2f, anisotropy %.2f, colour (%.2f,%.2f,%.2f) x%.2f, top (%.2f,%.2f,%.2f) x%.2f, "
                           "scatter %.2f; the VFOG: density x%.3g, noise %.2f over %.0f yd, light %.2f, anisotropy %.2f, kept in the wall %.2f; "
                           "the liquid fogs: density x%.3g, noise %.2f",
-                          s.wallDensity, s.wallHeight, s.wallFadeHeight, s.wallHeightWave, s.wallNoise, s.wallNoiseScale, s.wallDetail,
+                          s.wallDensity, s.wallHeight, s.wallFadeHeight, s.wallHeightWave, s.wallOutsideHeight, s.wallNoise, s.wallNoiseScale, s.wallDetail,
                           s.wallWind[0], s.wallWind[1], s.wallWind[2], s.wallLight, s.wallAnisotropy, s.wallColour[0], s.wallColour[1],
                           s.wallColour[2], s.wallColourMix, s.wallTopColour[0], s.wallTopColour[1], s.wallTopColour[2], s.wallTopColourMix,
                           s.wallScatter, s.vfogDensity, s.vfogNoise, s.vfogNoiseScale, s.vfogLight, s.vfogAnisotropy, s.vfogInWall,
@@ -165,6 +167,13 @@ namespace wxl_modern_adt::fog::styles
         where.x = cameraX;
         where.y = cameraY;
         const Choice choice = Choose(g_set, where);
+        if (choice.frontier != g_frontier || choice.frontierRule != g_frontierRule) {
+            wxl::Log::Info("fog styles: at map {} zone {} area {}: the fog wall's frontier \"{}\" ({})", mapId, where.zone, where.area,
+                           FrontierName(choice.frontier),
+                           choice.frontierRule >= 0 ? "by rule " + std::to_string(choice.frontierRule) : std::string("no rule gives one: the boundary file"));
+            g_frontier = choice.frontier;
+            g_frontierRule = choice.frontierRule;
+        }
         const uint64_t key = choice.key ^ (static_cast<uint64_t>(g_generation) << 40);
         if (key != g_key) {
             const bool first = g_key == ~0ull;
@@ -191,6 +200,8 @@ namespace wxl_modern_adt::fog::styles
     std::string Current() { return g_current; }
 
     const Style& Shown() { return g_shown; }
+
+    Frontier CurrentFrontier() { return g_frontier; }
 
     uint32_t Generation() { return g_generation; }
 }

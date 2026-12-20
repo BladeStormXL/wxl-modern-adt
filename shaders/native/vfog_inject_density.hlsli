@@ -63,16 +63,73 @@ float Noise(float3 p, uint slot, float dist)
     return saturate(base - detailShare * (1.0 - detail) * (1.0 - base));
 }
 
-/// The fog's density per yard at `p` (world), at `dist` yards from the camera; sliceDz/sliceDxy pre-filter the edges
-/// against the froxel slice's vertical/horizontal footprint so flying high never strobes across thin cloud tops.
-float Density(float3 p, uint noise, float dist, float sliceDz, float sliceDxy)
+/// Whether the frontier is the field of the chunks (row 33's circles -1): the floors and the layer past the frontier.
+bool ChunksFrontier() { return s_counts.z < -0.5; }
+
+/// Yards inside the frontier from which the layer past it fades in (fog/FogWallShape.hpp kLayerStart, two chunks).
+static const float kLayerStart = 66.666664;
+
+/// How much of the layer past the frontier a point `s` yards inside it takes (0 inside from kLayerStart, 1 past it).
+float PastShare(float s) { return ChunksFrontier() ? smoothstep(kLayerStart, 0.0, s) : 0.0; }
+
+/// The wall's heights times this at a point `past` past the frontier: the layer lying on the terrain there (row 33.w, the
+/// style's wallOutsideHeight; 1 the band's own heights).
+float LayerScale(float past) { return ChunksFrontier() ? lerp(1.0, s_counts.w > 0.0 ? max(s_counts.w, 0.05) : 1.0, past) : 1.0; }
+
+/// The yards under the floor over which the fog fades out (with the chunks): never a step at the floor, which the coarse
+/// froxels caught a cell here and there as the camera moved (the floor's bilinear cells drew flickering lines and shapes on
+/// the mountains it cuts through). At least kFloorFade, plus the froxel's own height there (its slice's vertical reach and
+/// its cell's: `dist` yards on, 2 / yScale / fy of the view a cell). kFloorFade is fog/FogWallShape.hpp's.
+static const float kFloorFade = 8.0;
+float FloorFade(float dist, float sliceDz) { return kFloorFade + sliceDz + dist * 2.0 / max(Row(15).y * Row(21).y, 1.0); }
+
+/// How much the wall's height covers a point `zAbove` yards over the floor, to its crest's top (the wave's reach included),
+/// the heights times `scale`; under the floor faded out over `fade` yards, at least `under`.
+float HeightCover(float zAbove, float scale, float under, float fade)
 {
+    const float full = s_height.x * scale;
+    const float top = (s_height.x + s_height.y) * scale * (1.0 + 0.45 * saturate(s_heightWave));
+    return zAbove >= 0.0 ? 1.0 - smoothstep(full, max(top, full + 1.0), zAbove) : max(under, smoothstep(-fade, 0.0, zAbove));
+}
+
+/// How much of the other sources (the map's VFOG, its liquid fogs) the chunks' frontier keeps at `p`, `s` yards inside
+/// it: none in the layer past it (the wall stands there), all above the layer and from kLayerStart inside.
+float SourceClip(float3 p, float s, float fade)
+{
+    if (!ChunksFrontier()) {
+        return 1.0;
+    }
+    const float past = PastShare(s);
+    return 1.0 - past * HeightCover(p.z - FloorAt(p.xy, s_band.w), LayerScale(past), 1.0, fade);
+}
+
+/// Where the wall covers, for the VFOG that give way to it (fog/VolumetricFogTwin.cpp WallBand): with the chunks, the band
+/// times the wall's height over the floor (the layer's past the frontier, under the floor there too); else the band over
+/// the sea's level. The 50 yards is a chosen value.
+float WallCover(float3 p, float s, float fade)
+{
+    if (ChunksFrontier()) {
+        const float past = PastShare(s);
+        return smoothstep(s_band.x, s_band.x - 50.0, s) * HeightCover(p.z - FloorAt(p.xy, s_band.w), LayerScale(past), past, fade);
+    }
+    return p.z >= s_band.w ? smoothstep(s_band.x, s_band.x - 50.0, s) : 0.0;
+}
+
+/// The fog's density per yard at `p` (world), at `dist` yards from the camera; sliceDz/sliceDxy pre-filter the edges
+/// against the froxel slice's vertical/horizontal footprint so flying high never strobes across thin cloud tops. `past`:
+/// how much the point lies past the frontier, where the fog is a layer lying on the terrain (the field of the chunks;
+/// else 0).
+float WallDensity(float3 p, uint noise, float dist, float sliceDz, float sliceDxy, out float past)
+{
+    past = 0.0;
     // No wall this frame (the other sources alone): nothing to work out.
     if (s_band.z <= 0.0) {
         return 0.0;
     }
-    // Nothing under the sea's level: the rays the Direct3D 9 wall stopped on it (the water writes no depth).
-    if (p.z < s_band.w - 0.5 * sliceDz) {
+    const bool chunks = ChunksFrontier();
+    // Nothing under the sea's level: the rays the Direct3D 9 wall stopped on it (the water writes no depth). With the
+    // chunks, under their floor (below, once the frontier is known).
+    if (!chunks && p.z < s_band.w - 0.5 * sliceDz) {
         return 0.0;
     }
     const float s = FrontierDistance(p.xy, s_counts);
@@ -80,20 +137,29 @@ float Density(float3 p, uint noise, float dist, float sliceDz, float sliceDxy)
     if (s > s_band.x + halfDxy) {
         return 0.0;
     }
+    const float floorZ = chunks ? FloorAt(p.xy, s_band.w) : s_band.w;
+    if (chunks) {
+        past = smoothstep(kLayerStart + halfDxy, -halfDxy, s);
+        if (past <= 0.0 && p.z < floorZ - FloorFade(dist, sliceDz)) {
+            return 0.0;
+        }
+    }
     float band = smoothstep(s_band.x + halfDxy, -s_band.y - halfDxy, s);
     if (s_scatter > 0.0) {
         // Gentle feather on the inner edge of the cloud sea so no hard circular ring shows over the harbor.
         band = lerp(band, band * sqrt(max(band, 0.0)), saturate(s_scatter));
     }
-    const float zAbove = p.z - s_band.w;
+    const float zAbove = p.z - floorZ;
     const float halfDz = 0.5 * sliceDz;
+    // Past the frontier the layer's heights (the style's wallOutsideHeight times the wall's).
+    const float scale = LayerScale(past);
     // Soften high-frequency crest/erosion aliasing both up close (12x12 px froxel blocks when walking into the wall)
     // and in very deep distant froxel slices (400-900 yd).
     const float nearSmooth = smoothstep(4.0, 42.0, dist);
     const float farSmooth = 1.0 - 0.55 * smoothstep(400.0, 900.0, dist);
     const float effWave = s_heightWave * farSmooth * lerp(0.35, 1.0, nearSmooth);
     // Fast rejection above the highest the crest wave can reach (saves noise fetches in open sky).
-    const float maxTop = (s_height.x + s_height.y) * (effWave > 0.0 ? lerp(1.0, 1.45, saturate(effWave)) : 1.0) + halfDz;
+    const float maxTop = (s_height.x + s_height.y) * scale * (effWave > 0.0 ? lerp(1.0, 1.45, saturate(effWave)) : 1.0) + halfDz;
     if (zAbove >= maxTop) {
         return 0.0;
     }
@@ -103,15 +169,22 @@ float Density(float3 p, uint noise, float dist, float sliceDz, float sliceDxy)
     if (needNoise) {
         n = Noise(p, noise, dist);
     }
-    float effFull = s_height.x;
-    float effFade = max(s_height.y, 1.0);
+    float effFull = s_height.x * scale;
+    float effFade = max(s_height.y * scale, 1.0);
     if (effWave > 0.0 && needNoise) {
         // Undulate the wall's upper crest with the 3D billows so the top rolls like clouds instead of a flat slab.
         const float wave = lerp(1.0, lerp(0.55, 1.45, n), saturate(effWave));
         effFull *= wave;
         effFade *= wave;
     }
-    const float height = 1.0 - smoothstep(effFull - halfDz, effFull + effFade + halfDz, zAbove);
+    float height = 1.0 - smoothstep(effFull - halfDz, effFull + effFade + halfDz, zAbove);
+    if (chunks) {
+        // Nothing under the floor (the ground, a liquid's surface) inside, faded out under it (FloorFade); past the frontier
+        // the layer fills the ground's dips under it too. The sky above the layer stays open.
+        if (zAbove < 0.0) {
+            height *= max(past, smoothstep(-FloorFade(dist, sliceDz), 0.0, zAbove));
+        }
+    }
     const float cover = band * height;
     if (cover <= 0.0) {
         return 0.0;
@@ -121,6 +194,11 @@ float Density(float3 p, uint noise, float dist, float sliceDz, float sliceDxy)
     }
     // Erosion: near the band's inner side only the noise's dense parts are left (the forms), deep in it all is fog.
     return s_band.z * saturate(cover * (1.0 + k) - k * (1.0 - n));
+}
+float Density(float3 p, uint noise, float dist, float sliceDz, float sliceDxy)
+{
+    float past;
+    return WallDensity(p, noise, dist, sliceDz, sliceDxy, past);
 }
 
 /// Smoothly dissolves the storybook cloud sea before the froxel frustum's far plane (slices.y), eliminating both the

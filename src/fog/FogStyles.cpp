@@ -74,7 +74,7 @@ namespace wxl_modern_adt::fog::styles
                                               "wallNoiseScale","wallDetail",      "wallWind",        "wallLight",       "wallAnisotropy",
                                               "wallColour",    "wallColourMix",   "wallTopColour",   "wallTopColourMix","wallScatter",
                                               "vfogDensity",   "vfogNoise",       "vfogNoiseScale",  "vfogLight",       "vfogAnisotropy",
-                                              "liquidFogDensity", "liquidFogNoise", "vfogInWall"};
+                                              "liquidFogDensity", "liquidFogNoise", "vfogInWall", "wallOutsideHeight"};
 
         bool ReadVector(const Value& object, const char* key, float lo, float hi, float (&out)[3], std::string& error, const std::string& where)
         {
@@ -95,7 +95,7 @@ namespace wxl_modern_adt::fog::styles
             }
             return true;
         }
-        constexpr const char* kRuleKeys[] = {"map", "zone", "area", "center", "radius", "fade", "style"};
+        constexpr const char* kRuleKeys[] = {"map", "zone", "area", "center", "radius", "fade", "style", "frontier"};
         constexpr const char* kRootKeys[] = {"version", "fadeSeconds", "default", "styles", "rules"};
 
         template <size_t N>
@@ -133,6 +133,7 @@ namespace wxl_modern_adt::fog::styles
                    ReadColour(v, "wallTopColour", s.wallTopColour, error, where) &&
                    ReadFloat(v, "wallTopColourMix", 0.0f, 1.0f, s.wallTopColourMix, error, where) &&
                    ReadFloat(v, "wallScatter", 0.0f, 2.0f, s.wallScatter, error, where) &&
+                   ReadFloat(v, "wallOutsideHeight", 0.05f, 20.0f, s.wallOutsideHeight, error, where) &&
                    ReadFloat(v, "vfogDensity", 0.0f, 20.0f, s.vfogDensity, error, where) &&
                    ReadFloat(v, "vfogNoise", 0.0f, 1.0f, s.vfogNoise, error, where) &&
                    ReadFloat(v, "vfogNoiseScale", 4.0f, 4000.0f, s.vfogNoiseScale, error, where) &&
@@ -172,6 +173,7 @@ namespace wxl_modern_adt::fog::styles
         BlendColour(a.wallColour, a.wallColourMix, b.wallColour, b.wallColourMix, w, s.wallColour, s.wallColourMix);
         BlendColour(a.wallTopColour, a.wallTopColourMix, b.wallTopColour, b.wallTopColourMix, w, s.wallTopColour, s.wallTopColourMix);
         s.wallScatter = Lerp(a.wallScatter, b.wallScatter, w);
+        s.wallOutsideHeight = Lerp(a.wallOutsideHeight, b.wallOutsideHeight, w);
         s.vfogDensity = Lerp(a.vfogDensity, b.vfogDensity, w);
         s.vfogNoise = Lerp(a.vfogNoise, b.vfogNoise, w);
         s.vfogNoiseScale = Lerp(a.vfogNoiseScale, b.vfogNoiseScale, w);
@@ -274,12 +276,29 @@ namespace wxl_modern_adt::fog::styles
                     error = where + " has no \"map\"";
                     return false;
                 }
-                if (!style || style->kind != Value::String || find(style->text) < 0) {
-                    error = where + ": \"style\" does not name a style of \"styles\"";
-                    return false;
+                if (const Value* frontier = r.Get("frontier")) {
+                    if (frontier->kind != Value::String ||
+                        (frontier->text != "file" && frontier->text != "chunks" && frontier->text != "none")) {
+                        error = where + ": \"frontier\" is not \"file\", \"chunks\" or \"none\"";
+                        return false;
+                    }
+                    if (r.Get("center")) {
+                        error = where + ": a place rule gives no \"frontier\" (map, zone and area rules do)";
+                        return false;
+                    }
+                    rule.hasFrontier = true;
+                    rule.frontier = frontier->text == "chunks" ? Frontier::Chunks : frontier->text == "none" ? Frontier::None : Frontier::File;
+                }
+                if (style || !rule.hasFrontier) {
+                    if (!style || style->kind != Value::String || find(style->text) < 0) {
+                        error = where + ": \"style\" does not name a style of \"styles\"";
+                        return false;
+                    }
+                    rule.style = static_cast<uint32_t>(find(style->text));
+                } else {
+                    rule.style = Rule::kNoStyle;
                 }
                 rule.map = static_cast<int32_t>(map);
-                rule.style = static_cast<uint32_t>(find(style->text));
                 double id = 0.0;
                 const int kinds = (r.Get("zone") ? 1 : 0) + (r.Get("area") ? 1 : 0) + (r.Get("center") ? 1 : 0);
                 if (kinds > 1) {
@@ -332,11 +351,16 @@ namespace wxl_modern_adt::fog::styles
         return true;
     }
 
+    const char* FrontierName(Frontier f)
+    {
+        return f == Frontier::Chunks ? "chunks" : f == Frontier::None ? "none" : "file";
+    }
+
     Choice Choose(const StyleSet& set, const Where& where)
     {
         Choice c;
         c.base = set.defaultStyle;
-        int best = -1, bestRank = 0;   // rank: 3 area, 2 zone, 1 map
+        int best = -1, bestRank = 0, frontierRank = 0;   // rank: 3 area, 2 zone, 1 map
         for (size_t i = 0; i < set.rules.size(); ++i) {
             const Rule& r = set.rules[i];
             if (r.map != where.map || r.kind == Rule::Place)
@@ -344,6 +368,13 @@ namespace wxl_modern_adt::fog::styles
             const int rank = r.kind == Rule::Area ? (r.id == where.area && where.area ? 3 : 0)
                              : r.kind == Rule::Zone ? (r.id == where.zone && where.zone ? 2 : 0)
                                                     : 1;
+            if (r.hasFrontier && rank > frontierRank) {
+                c.frontierRule = static_cast<int>(i);
+                c.frontier = r.frontier;
+                frontierRank = rank;
+            }
+            if (r.style == Rule::kNoStyle)
+                continue;
             if (rank > bestRank) {
                 best = static_cast<int>(i);
                 bestRank = rank;
