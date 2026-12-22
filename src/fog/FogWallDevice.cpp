@@ -88,7 +88,7 @@ namespace wxl_modern_adt::fog::device
         return true;
     }
 
-    bool FogWallDevice::Upload(const std::vector<uint16_t>& texels, uint32_t width, uint32_t height, uint32_t version)
+    bool FogWallDevice::Upload(const std::vector<uint32_t>& texels, uint32_t width, uint32_t height, uint32_t version)
     {
         if (m_field && m_fieldVersion == version && m_fieldWidth == width && m_fieldHeight == height)
             return true;
@@ -99,21 +99,21 @@ namespace wxl_modern_adt::fog::device
         if (!m_field) {
             if (m_device->TestCooperativeLevel() != D3D_OK)
                 return false;
-            if (FAILED(m_device->CreateTexture(width, height, 1, 0, D3DFMT_L16, D3DPOOL_DEFAULT, &m_field, nullptr))) {
+            if (FAILED(m_device->CreateTexture(width, height, 1, 0, D3DFMT_G16R16, D3DPOOL_DEFAULT, &m_field, nullptr))) {
                 m_field = nullptr;
                 return false;
             }
             m_fieldWidth = width, m_fieldHeight = height;
         }
         IDirect3DTexture9* staging = nullptr;
-        bool ok = SUCCEEDED(m_device->CreateTexture(width, height, 1, 0, D3DFMT_L16, D3DPOOL_SYSTEMMEM, &staging, nullptr));
+        bool ok = SUCCEEDED(m_device->CreateTexture(width, height, 1, 0, D3DFMT_G16R16, D3DPOOL_SYSTEMMEM, &staging, nullptr));
         if (ok) {
             D3DLOCKED_RECT r{};
             ok = SUCCEEDED(staging->LockRect(0, &r, nullptr, 0));
             if (ok) {
                 for (uint32_t y = 0; y < height; ++y)
                     std::memcpy(static_cast<uint8_t*>(r.pBits) + static_cast<size_t>(y) * r.Pitch, texels.data() + static_cast<size_t>(y) * width,
-                                width * sizeof(uint16_t));
+                                width * sizeof(uint32_t));
                 staging->UnlockRect(0);
             }
         }
@@ -127,7 +127,7 @@ namespace wxl_modern_adt::fog::device
         return true;
     }
 
-    bool FogWallDevice::Draw(IDirect3DDevice9* device, IDirect3DBaseTexture9* depth, const WallPass& pass, const std::vector<uint16_t>& texels,
+    bool FogWallDevice::Draw(IDirect3DDevice9* device, IDirect3DBaseTexture9* depth, const WallPass& pass, const std::vector<uint32_t>& texels,
                              uint32_t width, uint32_t height, uint32_t version, bool time, const char** error)
     {
         static const char* none = "";
@@ -140,7 +140,7 @@ namespace wxl_modern_adt::fog::device
         if (!Make(device, error))
             return false;
         if (!Upload(texels, width, height, version)) {
-            *error = "the frontier's field (an L16 texture) could not be made or uploaded";
+            *error = "the frontier's field (a G16R16 texture) could not be made or uploaded";
             return false;
         }
         if (FAILED(m_block->Capture())) {

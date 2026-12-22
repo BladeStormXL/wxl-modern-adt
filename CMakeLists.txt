@@ -58,14 +58,32 @@ target_include_directories(wxl-modern-adt PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/s
 # the extension starts (src/draw/ProgramBuild.cpp, cached under the client's Cache\wxl-modern-adt). A feature whose
 # programs are not ready draws with the client's programs or stays off (src/draw/ProgramLibrary.hpp). Every target that
 # builds src/draw/ProgramBuild.cpp embeds them.
+#
+# The embedded headers change at configure time, and the Visual Studio generators cannot make an object depend on them
+# (OBJECT_DEPENDS is for Makefiles and Ninja; MSBuild's own tracking of the headers missed them, and a test kept an old
+# fog wall). So the file that includes them, ProgramBuild.cpp, is compiled with a hash of the programs' texts on its
+# command line: a program's change changes the command, and every generator compiles it again.
 function(wxl_modern_adt_embed_programs target)
+    set(texts "")
     foreach(name BlendMesh RetailSurface RetailWater TerrainPixel TerrainVertex)
         wxl_embed_text(${target} "${name}.hlsl.hpp" "k${name}Hlsl" "${PROJECT_SOURCE_DIR}/programs/${name}.hlsl")
+        list(APPEND texts "${PROJECT_SOURCE_DIR}/programs/${name}.hlsl")
     endforeach()
     foreach(name FogVolume FogWall RetailFog VolumeFogComposite VolumeFogMarch)
         wxl_embed_text(${target} "${name}.hlsl.hpp" "k${name}Hlsl" "${PROJECT_SOURCE_DIR}/shaders/${name}.hlsl")
+        list(APPEND texts "${PROJECT_SOURCE_DIR}/shaders/${name}.hlsl")
     endforeach()
     wxl_embed_text(${target} "RetailFog.hlsli.hpp" "kRetailFogHlsli" "${PROJECT_SOURCE_DIR}/shaders/RetailFog.hlsli")
+    list(APPEND texts "${PROJECT_SOURCE_DIR}/shaders/RetailFog.hlsli")
+    set(all "")
+    foreach(text IN LISTS texts)
+        file(SHA256 "${text}" one)
+        string(APPEND all "${one}")
+    endforeach()
+    string(SHA256 hash "${all}")
+    string(SUBSTRING "${hash}" 0 16 hash)
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/src/draw/ProgramBuild.cpp" TARGET_DIRECTORY ${target}
+        PROPERTIES COMPILE_DEFINITIONS "WXL_MODERN_ADT_PROGRAMS_TEXT=0x${hash}ull")
 endfunction()
 wxl_modern_adt_embed_programs(wxl-modern-adt)
 

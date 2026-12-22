@@ -38,7 +38,8 @@
 //   28     the colour without a record (r, g, b), 1: the record's colour
 //   29     the frame before's camera (x, y, z), the history's weight (0: none)
 //   30-32  the frame before's world axes to view space (view = rel.x r30 + rel.y r31 + rel.z r32)
-//   33     the veil (0..1, after a jump out of the wall), the debug view, the shapes' circles, the polygons
+//   33     the veil (0..1, after a jump out of the wall), the debug view, the shapes' circles (-1: the frontier is the field
+//          of vfog_frontier, row 43), the polygons (with the field: the layer past the frontier, the wall's heights times this)
 //   34     the other sources: VFOG count, liquid fogs count, their first row, mode (0 none, 1 as shipped,
 //          2 plain: no noise, unlit; 3 the debug view: the wall red, a VFOG green, a liquid fog blue)
 //   35     ambient colour (r, g, b), the VFOG phase's g
@@ -50,7 +51,11 @@
 //   41     wall base colour override (r, g, b), mix (0: height fog colour unchanged)
 //   42     wall upper crest colour (r, g, b), mix (0: uniform vertical colour)
 //   43..   the frontier: the circles (x, y, radius, 0), then each polygon: a row (points, 0, 0, 0) and its points two
-//          by row (x0, y0, x1, y1); then the VFOG (8 rows each, vfog_inject_sources.hlsli SourceMedia) and the liquid fogs (3 each)
+//          by row (x0, y0, x1, y1); or, the field of the chunks, one row (x0, y0, 1 / step, side); then the VFOG (8 rows each, vfog_inject_sources.hlsli SourceMedia) and the liquid fogs (3 each)
+//
+// With the field of the chunks, the wall stands on the chunks' floors (FloorAt: the ground, or a liquid's surface above
+// it) instead of the sea level, and past the frontier is a layer lying on the terrain, faded in from two chunks inside it,
+// whole under the floor there too, the sky above it open (vfog_inject_density.hlsli).
 
 #include "native_frame.hlsli"
 
@@ -159,8 +164,58 @@ float PolygonDistance(float2 p, uint first, uint count)
     return inside ? d : -d;
 }
 
+/// The frontier as vfog_frontier's field (row 33's circles -1: the map's impassable chunks): row 43 its first sample's x and
+/// y, 1 / its step and its side; vfog_inject's input 3 (volume 5, R32F, by address). Bilinear between its samples, clamped
+/// at its edges (fog/FogWallShape.hpp Field::At). No field: far inside (no wall).
+float FieldDistance(float2 p)
+{
+    const uint64_t at = g_push.buffers[3];
+    if (at == 0) {
+        return 1.0e30;
+    }
+    const float4 f = Row(VFOG_ROWS);
+    const uint side = uint(f.w);
+    const float2 c = clamp((p - f.xy) * f.z, 0.0, float(side - 1));
+    const uint2 i = min(uint2(c), uint2(side - 2, side - 2));
+    const float2 t = c - float2(i);
+    const uint k = i.x + side * i.y;
+    const float a = vk::RawBufferLoad<float>(at + 4u * k, 4), b = vk::RawBufferLoad<float>(at + 4u * (k + 1u), 4);
+    const float d = vk::RawBufferLoad<float>(at + 4u * (k + side), 4), e = vk::RawBufferLoad<float>(at + 4u * (k + side + 1u), 4);
+    return lerp(lerp(a, b, t.x), lerp(d, e, t.x), t.y);
+}
+
+/// The fog's floor at p with the field of the chunks: vfog_heights' volume (vfog_inject's input 4, volume 6, by address:
+/// a texel a world cell of 33.3 yards, two halves, the floor and 1 when known), bilinear between the centres of the cells
+/// known, their weights made whole again (fog/FogWallChunks.cpp HeightGrid::At); none known, or no volume: `fallback`.
+float FloorAt(float2 p, float fallback)
+{
+    const uint64_t at = g_push.buffers[4];
+    if (at == 0) {
+        return fallback;
+    }
+    const float2 c = (p + 17066.666) / 33.333332 - 0.5;
+    const int2 i = int2(floor(c));
+    const float2 t = c - float2(i);
+    float sum = 0.0, weight = 0.0;
+    [unroll] for (uint k = 0; k < 4u; ++k) {
+        const int2 q = i + int2(k & 1u, k >> 1);
+        const float w = ((k & 1u) ? t.x : 1.0 - t.x) * ((k & 2u) ? t.y : 1.0 - t.y);
+        if (w > 0.0 && all(q >= 0) && all(q < 1024)) {
+            const uint v = vk::RawBufferLoad<uint>(at + 4u * uint(q.x + 1024 * q.y), 4);
+            if (f16tof32(v >> 16) > 0.5) {
+                sum += w * f16tof32(v & 0xFFFFu);
+                weight += w;
+            }
+        }
+    }
+    return weight > 1.0e-6 ? sum / weight : fallback;
+}
+
 float FrontierDistance(float2 p, float4 counts)
 {
+    if (counts.z < -0.5) {
+        return FieldDistance(p);
+    }
     float s = -1.0e30;
     const uint circles = (uint)counts.z;
     uint row = VFOG_ROWS;

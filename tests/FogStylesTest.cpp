@@ -146,8 +146,58 @@ namespace
         // The VFOG halved on map 2863 by the style "tale".
         Where w;
         w.map = 2863;
-        const Style tale = Choose(set, w).style;
-        Check(tale.vfogDensity == 0.5f, "the shipped style on 2863: the VFOG halved");
+        const Choice onMap = Choose(set, w);
+        Check(onMap.style.vfogDensity == 0.5f, "the shipped style on 2863: the VFOG halved");
+        Check(onMap.frontier == Frontier::Chunks, "the shipped file: map 2863's wall along its impassable chunks");
+        bool fileElsewhere = true;
+        for (int32_t map : {0, 1, 2706, 2773, 2910}) {
+            Where o;
+            o.map = map;
+            fileElsewhere = fileElsewhere && Choose(set, o).frontier == Frontier::File && Choose(set, o).frontierRule == -1;
+        }
+        Check(fileElsewhere, "the shipped file: every other map's frontier from the boundary file, as before");
+    }
+
+    /// The frontier of a rule ("file", "chunks", "none"), chosen by area, zone, then map among the rules that give one.
+    void Frontiers()
+    {
+        constexpr const char* kFile = R"({"version": 1,
+          "styles": {"tale": {"wallNoise": 1.4}},
+          "rules": [{"map": 2863, "style": "tale", "frontier": "chunks"},
+                    {"map": 2863, "zone": 15120, "style": "tale"},
+                    {"map": 2863, "area": 15121, "frontier": "none"},
+                    {"map": 571, "style": "tale"},
+                    {"map": 530, "frontier": "file"}]})";
+        StyleSet set;
+        std::string error;
+        Check(Parse(kFile, set, error) && set.notes.empty(), "rules with \"frontier\" are read, one without \"style\" too");
+        Where w;
+        w.map = 2863;
+        Check(Choose(set, w).frontier == Frontier::Chunks && Choose(set, w).frontierRule == 0, "the map's rule: the chunks");
+        w.zone = 15120;
+        const Choice zone = Choose(set, w);
+        Check(zone.frontier == Frontier::Chunks && zone.baseRule == 1, "a zone rule without a frontier keeps the map's, its style chosen");
+        w.area = 15121;
+        const Choice area = Choose(set, w);
+        Check(area.frontier == Frontier::None && area.frontierRule == 2 && area.baseRule == 1,
+              "an area rule of the frontier alone: none there, the zone's style kept");
+        w = Where{};
+        w.map = 571;
+        Check(Choose(set, w).frontier == Frontier::File && Choose(set, w).frontierRule == -1, "no rule gives one: the boundary file");
+        w.map = 530;
+        Check(Choose(set, w).frontier == Frontier::File && Choose(set, w).frontierRule == 4 && Choose(set, w).baseRule == -1,
+              "\"file\" given: the boundary file, the default style");
+        Check(std::string(FrontierName(Frontier::Chunks)) == "chunks" && std::string(FrontierName(Frontier::None)) == "none" &&
+                  std::string(FrontierName(Frontier::File)) == "file",
+              "the frontiers' names");
+        for (const char* bad : {R"({"version": 1, "rules": [{"map": 1, "frontier": "walls"}]})",
+                                R"({"version": 1, "rules": [{"map": 1, "frontier": 2}]})",
+                                R"({"version": 1, "rules": [{"map": 1}]})",
+                                R"({"version": 1, "styles": {"a": {}}, "rules": [{"map": 1, "center": [0, 0], "radius": 5, "style": "a", "frontier": "none"}]})"}) {
+            StyleSet s;
+            std::string e;
+            Check(!Parse(bad, s, e) && !e.empty(), ("refused: " + e).c_str());
+        }
     }
 }
 
@@ -156,5 +206,6 @@ int main()
     Read();
     Choosing();
     ShippedFile();
+    Frontiers();
     return Result();
 }

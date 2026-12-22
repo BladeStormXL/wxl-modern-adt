@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The fog wall's frontier as numbers (fog/FogWallShape.hpp): the signed distance of circles and polygons, its grid and its
 // 16-bit coding, and the march the pass makes (deep inside nothing, at the frontier looking out opaque, the height fading),
-// with Quillgrave's provisional frontier (Light 15200's circle).
+// with a frontier taken from a light of map 2863 (Light 15200's circle).
 
 #include "Check.hpp"
 #include "fog/FogWallFrontier.hpp"
@@ -81,6 +81,42 @@ int main()
     }
     Check(Reaches(p, p.inside + p.reach - 1.0f) && !Reaches(p, p.inside + p.reach + 1.0f), "past inside + reach the camera cannot see it");
 
+    // The reach follows the world's far clip (fog/FarClip.hpp FarOf); the field is baked for the farthest one.
+    {
+        Check(p.reach == wxl_modern_adt::fog::kFallbackFar, "no far clip seen yet: the reach is the fallback's 1200 yards");
+        Params nearest = p, farthest = p;
+        nearest.reach = wxl_modern_adt::fog::FarOf(100.0f);
+        farthest.reach = wxl_modern_adt::fog::FarOf(1583.3334f);
+        Check(nearest.reach == wxl_modern_adt::fog::kFarFloor && farthest.reach == wxl_modern_adt::fog::kFarCeiling,
+              "the slider's ends: the reach held to World::ValidateFarClip's 183.33 and 1583.33 yards");
+        const float cam[3] = {100.0f, -50.0f, 50.0f};   // 500 inside: the band starts 350 yards ahead
+        Check(MarchRay(field, nearest, cam, out, 1.0e9f, 0.5f).depth == 0.0f, "a far clip of 183 yards: the sky's ray stops short of the band");
+        // A frontier of 2000 yards' radius, the camera 1700 yards inside looking out.
+        Shape wide;
+        wide.circles.push_back({0.0f, 0.0f, 2000.0f});
+        const Field big = Bake(wide, BakeMargin(p), 8.0f, 1024);
+        const float deep[3] = {300.0f, 0.0f, 50.0f};   // 1700 inside: the band starts 1550 yards ahead
+        const March atFallback = MarchRay(big, p, deep, out, 1.0e9f, 0.5f);
+        const March atCeiling = MarchRay(big, farthest, deep, out, 1.0e9f, 0.5f);
+        std::printf("     1700 inside, the sky's ray: depth %.2f at 1200 yards' reach, %.2f in %d steps at 1583\n", atFallback.depth, atCeiling.depth,
+                    atCeiling.steps);
+        Check(atFallback.depth == 0.0f && atCeiling.depth > 0.0f && atCeiling.steps < kMaxSteps,
+              "1700 yards inside: the wall unseen at 1200 yards' reach, seen at the far clip's 1583, within the steps");
+        Check(!Reaches(p, 1700.0f) && Reaches(farthest, 1700.0f), "Reaches follows the reach");
+        float box[4];
+        Check(circle.Bounds(box) && BakeMargin(p) == p.inside + wxl_modern_adt::fog::kFarCeiling + 64.0f, "the margin: inside, the farthest reach, 64 yards");
+        const Field baked = Bake(circle, BakeMargin(p), 8.0f, 1024);
+        Check(baked.x0 <= box[0] - p.inside - wxl_modern_adt::fog::kFarCeiling && baked.y0 <= box[1] - p.inside - wxl_modern_adt::fog::kFarCeiling &&
+                  baked.x0 + (baked.width - 1) * baked.step >= box[2] + p.inside + wxl_modern_adt::fog::kFarCeiling &&
+                  baked.y0 + (baked.height - 1) * baked.step >= box[3] + p.inside + wxl_modern_adt::fog::kFarCeiling,
+              "the baked field covers inside + the farthest reach around the frontier");
+        Shape smaller;
+        smaller.circles.push_back({3612.8f, -104.6f, 510.8f});
+        const Field q = Bake(smaller, BakeMargin(p), 8.0f, 1024);
+        std::printf("     a circle of 510.8 yards' field at the farthest reach: %u x %u of %.2f yards\n", q.width, q.height, q.step);
+        Check(q.step == 8.0f && q.width <= 1024 && q.height <= 1024, "a circle of 510.8 yards' field: still 8 yards a sample, under 1024 a side");
+    }
+
     // The server's boundary file (the map-boundary tool, version 1), read as it is.
     {
         const char* frozen = R"({"version":1,"maps":[{"map":2863,"shapes":[{"id":0,"shape":"circle","center":[3612.75341796875,-104.60243225097656],"fade_radius":426.75146484375,"radius":510.7935485839844,"teleport_margin":25.0,"source_light":15200,"teleport":286301,"points":[]}]}]})";
@@ -102,11 +138,11 @@ int main()
         Check(!ParseBoundary("{\"version\":1,", maps, error) && !error.empty(), "a cut file is refused, with why");
     }
 
-    // Quillgrave (2863), provisional frontier: Light 15200 (light.db2: GameCoords 3612.8, -104.6, 103.5; FalloffEnd 510.8).
-    Shape town;
-    town.circles.push_back({3612.8f, -104.6f, 510.8f});
-    const float centre = SignedDistance(town, 3700.0f, -50.0f);
-    std::printf("     Quillgrave: the town's centre (3700, -50) %.1f yards inside\n", centre);
-    Check(std::fabs(centre - 407.9f) < 0.5f && Reaches(p, centre), "the town's centre is 408 yards inside: the pass runs there");
+    // Map 2863, a frontier taken from a light: Light 15200 (light.db2: GameCoords 3612.8, -104.6, 103.5; FalloffEnd 510.8).
+    Shape ofLight;
+    ofLight.circles.push_back({3612.8f, -104.6f, 510.8f});
+    const float centre = SignedDistance(ofLight, 3700.0f, -50.0f);
+    std::printf("     Light 15200's circle: the point (3700, -50) %.1f yards inside\n", centre);
+    Check(std::fabs(centre - 407.9f) < 0.5f && Reaches(p, centre), "the point (3700, -50) is 408 yards inside: the pass runs there");
     return Result();
 }

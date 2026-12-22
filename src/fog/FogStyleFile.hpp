@@ -21,6 +21,10 @@ namespace wxl_modern_adt::fog::styles
     struct Style;
     const Style& Shown();
 
+    /// The fog wall's frontier the last Frame chose (fog/FogStyles.hpp Choice::frontier: File when no rule gives one).
+    enum class Frontier : uint8_t;
+    Frontier CurrentFrontier();
+
     /// The generation of the file read last (it changes with every file read).
     uint32_t Generation();
 }

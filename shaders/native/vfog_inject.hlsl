@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The volumetric fog's froxels (shaders/native/volumetric.hlsli): each froxel's density and the light it scatters toward
-// the eye, at a point moved along its slice by the frame's jitter, blended with the frame before's (the same point in the
+// the eye, at a point moved along its slice by the frame's jitter, blended with the frame before's (its cell's centre in the
 // frame before's froxels) so that the jitter averages over the frames.
 //
 // Sources: the frontier's wall (fog/FogWallShape.hpp, the Direct3D 9 wall's density: a smoothstep of the signed distance
@@ -70,31 +70,44 @@ void CsMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane 
     const float sliceDxy = sliceLen * length(rayDir.xy);
     const bool splitSlice = sliceDz > 6.0 || (s_scatter > 0.0 && sliceLen > 18.0);
     float sigma = 0.0;
-    if (gs_wall != 0u && !(s_scatter > 0.0 && z0 >= slices.y * 0.96)) {
+    // With the field of the chunks, the layer past the frontier is kept to the froxels' far end: no horizon fade there (the
+    // outside's terrain and models never show through it).
+    const bool chunks = ChunksFrontier();
+    if (gs_wall != 0u && !(s_scatter > 0.0 && z0 >= slices.y * 0.96 && !chunks)) {
         if (splitSlice) {
             // Two uniform stratified taps across [0, 0.5] and [0.5, 1.0] of thick slices: eliminates both vertical
             // fly-up strobing and grazing-horizon slice-jitter flicker.
             const float zA = SliceDepth(float(id.z) + 0.5 * grid.w, slices, grid.z);
             const float zB = SliceDepth(float(id.z) + 0.5 + 0.5 * grid.w, slices, grid.z);
-            float sA = Density(camera.xyz + rayWorld * zA, noise, zA * rayLen, sliceDz * 0.5, sliceDxy * 0.5);
-            float sB = Density(camera.xyz + rayWorld * zB, noise, zB * rayLen, sliceDz * 0.5, sliceDxy * 0.5);
+            float pastA, pastB;
+            float sA = WallDensity(camera.xyz + rayWorld * zA, noise, zA * rayLen, sliceDz * 0.5, sliceDxy * 0.5, pastA);
+            float sB = WallDensity(camera.xyz + rayWorld * zB, noise, zB * rayLen, sliceDz * 0.5, sliceDxy * 0.5, pastB);
             if (s_scatter > 0.0) {
-                sA *= HorizonFade(zA, slices.y);
-                sB *= HorizonFade(zB, slices.y);
+                sA *= lerp(HorizonFade(zA, slices.y), 1.0, pastA);
+                sB *= lerp(HorizonFade(zB, slices.y), 1.0, pastB);
             }
             sigma = 0.5 * (sA + sB);
         } else {
-            sigma = Density(p, noise, dist, sliceDz, sliceDxy);
+            float past;
+            sigma = WallDensity(p, noise, dist, sliceDz, sliceDxy, past);
             if (s_scatter > 0.0) {
-                sigma *= HorizonFade(z, slices.y);
+                sigma *= lerp(HorizonFade(z, slices.y), 1.0, past);
             }
         }
     }
     // Where the wall is, for the VFOG that give way to it: none from the band's inner side, wholly 50 yards past it (0 where the
-    // wall cannot reach: CullSources). The 50 yards is a chosen value.
+    // wall cannot reach: CullSources), over the sea level or, with the chunks, where the wall itself stands (to its top over
+    // the floor, the layer past the frontier: a VFOG above the wall is left whole, not cut into columns). With the
+    // chunks the other sources end in the layer past the frontier (SourceClip): the wall stands there.
     float wallBand = 0.0;
-    if (gs_wall != 0u && s_band.z > 0.0 && p.z >= s_band.w) {
-        wallBand = smoothstep(s_band.x, s_band.x - 50.0, FrontierDistance(p.xy, s_counts));
+    float clip = 1.0;
+    if (gs_wall != 0u && s_band.z > 0.0) {
+        const float sd = FrontierDistance(p.xy, s_counts);
+        const float fade = FloorFade(dist, sliceDz);
+        wallBand = WallCover(p, sd, fade);
+        if (chunks) {
+            clip = SourceClip(p, sd, fade);
+        }
     }
     float4 media = float4(0.0, 0.0, 0.0, 0.0);
     if (sigma > 0.0) {
@@ -114,7 +127,8 @@ void CsMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane 
         }
         const float3 pLight = splitSlice ? (camera.xyz + rayWorld * SliceDepth(float(id.z) + 0.5, slices, grid.z)) : p;
         const float4 topCol = Row(42);
-        const float heightFrac = saturate((pLight.z - s_band.w) / max(s_height.x + s_height.y, 1.0));
+        const float floorL = chunks ? FloorAt(pLight.xy, s_band.w) : s_band.w;
+        const float heightFrac = saturate((pLight.z - floorL) / max(s_height.x + s_height.y, 1.0));
         if (topCol.w > 0.0) {
             colour = lerp(colour, topCol.rgb, topCol.w * smoothstep(0.15, 0.85, heightFrac));
         }
@@ -164,17 +178,21 @@ void CsMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane 
     if (src.w > 2.5 && sigma > 0.0) {
         media.rgb = float3(sigma, 0.0, 0.0);
     }
-    if (src.w > 0.5 && src.x + src.y > 0.5) {
-        media += SourceMedia(rel, normalize(rel), z, 1.0 / length(ray), noise, plain.w > 0.5, wallBand);
+    if (src.w > 0.5 && src.x + src.y > 0.5 && clip > 0.0) {
+        media += clip * SourceMedia(rel, normalize(rel), z, 1.0 / length(ray), noise, plain.w > 0.5, wallBand);
     }
-    // The frame before's media at the same point, when it has some (the history's weight above 0, its volume not new).
+    // The frame before's media of the same cell, when it has some (the history's weight above 0, its volume not new). A
+    // froxel's media stands for its whole cell (vfog_integrate takes it so), each frame's sample at another point of its
+    // slice: the history is read at the cell's centre (slice coordinate k + 0.5), so that the frames' samples average over
+    // the slice. Read at the jittered point's far side (k + jitter - 1) as before, the history slid toward the far end by
+    // a jitter-dependent share of a slice every frame: the fog drifted off the surfaces it reached and shimmered on them
+    // (VolumetricFogTwin.cpp BlendHistory, the still camera of VolumetricFogTest).
     if (before.w > 0.0 && (g_push.fresh & 4u) == 0 && g_push.buffers[2] != 0) {
-        const float3 old = p - before.xyz;
+        const float3 old = camera.xyz + rayWorld * SliceDepth(float(id.z) + 0.5, slices, grid.z) - before.xyz;
         const float3 view = old.x * Row(30).xyz + old.y * Row(31).xyz + old.z * Row(32).xyz;
         if (view.z > slices.x) {
             const float2 pw = float2((view.x / view.z * lens.x + 1.0) * 0.5, (1.0 - view.y / view.z * lens.y) * 0.5);
-            const float ps = SliceOf(view.z, slices, grid.z);
-            const float3 uvw = float3(pw, (ps - 0.5) / grid.z);
+            const float3 uvw = float3(pw, SliceOf(view.z, slices, grid.z) / grid.z);
             if (all(uvw > 0.0) && all(uvw < 1.0)) {
                 const float4 history = LoadVolume(g_push.buffers[2], size, uvw);
                 if (all(history == history)) {

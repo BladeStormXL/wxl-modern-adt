@@ -29,9 +29,9 @@ struct WXL_SETTINGS("ModernAdt") ModernAdtFogSettings
     /// A debug view of the fog wall: 1 the pass's whole cover in magenta (where it draws, at full opacity), to see that it
     /// reaches the screen; 0 the wall as drawn. Followed live; the line "fog wall: probe" reads the centre pixel back.
     WXL_SETTING(range(0, 1), step = 1) int RetailFogWallDebug = 0;
-    /// After the camera jumps out of the wall's thick part (the server sends the player back into the town), the whole
+    /// After the camera jumps out of the wall's thick part (the server sends the player back inside the frontier), the whole
     /// screen stays the fog's colour a quarter of a second, then clears over this many milliseconds: no cut from the fog to
-    /// the town. 0: no veil. A chosen value. Followed live.
+    /// the world inside. 0: no veil. A chosen value. Followed live.
     WXL_SETTING(range(0, 10000), step = 100) int RetailFogWallVeil = 1500;
     /// Under a renderer that draws the client's GX stream itself (wxl.gxnative: no Direct3D 9 device), the height fog as that
     /// renderer's native pass wxl-modern-adt/fog (shaders/fog.spv beside the DLL), at the same moment and with the same

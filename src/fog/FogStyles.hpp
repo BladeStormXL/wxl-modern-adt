@@ -20,6 +20,11 @@
 // x and y as the client's and the server's boundary file's) blended over it in the file's order, whole inside its radius,
 // none past radius + fade (a smoothstep between). Kept apart from the client so the tests read it.
 //
+// The fog wall's frontier (a map, zone or area rule's "frontier"): "file" (the server's boundary file, map_boundary.json:
+// the default), "chunks" (the map's impassable chunks, fog/FogWallChunks.hpp) or "none" (no wall), chosen the same way
+// among the rules that give one: {"map": 2863, "style": "tale", "frontier": "chunks"}. A rule that gives a frontier may
+// leave out "style" (it then chooses no style).
+//
 // The members named wall... shape the volumetric fog wall at a map's frontier (fog/VolumetricFog.hpp, under a renderer of
 // the GX stream), those named vfog... and liquidFog... its other sources; the style at the camera shapes what the camera
 // sees. Their defaults are the wall and the volumes as shipped (chosen values throughout).
@@ -52,6 +57,9 @@ namespace wxl_modern_adt::fog::styles
         float wallTopColour[3] = {};     ///< upper crest colour moved toward this...
         float wallTopColourMix = 0.0f;   ///< ...by this share as height rises through the wall
         float wallScatter = 0.0f;        ///< 0: legacy single-octave light; >0: 3-octave multiple scattering approximation + powder
+        /// With the "chunks" frontier, the fog's layer past the frontier lying on the terrain: the wall's own heights over the
+        /// floor (wallHeight, wallFadeHeight) times this (1: the same layer as the band's).
+        float wallOutsideHeight = 1.0f;
 
         // The other sources of the volumetric fog: the map's volumetric fogs of _fogs.wdt (VFOG) and its
         // liquid fog volumes. The defaults: the data as read (what each field does is not confirmed, fog/VolumeFogData.hpp NativeVfog).
@@ -68,6 +76,11 @@ namespace wxl_modern_adt::fog::styles
     /// `a` moved toward `b` by `w` (0: a, 1: b), member by member; the colours blended by their shares.
     Style Blend(const Style& a, const Style& b, float w);
 
+    /// Where the fog wall's frontier comes from (a rule's "frontier"): the server's boundary file (map_boundary.json, the
+    /// default), the map's impassable chunks (fog/FogWallChunks.hpp), or none (no wall).
+    enum class Frontier : uint8_t { File, Chunks, None };
+    const char* FrontierName(Frontier f);
+
     struct Rule
     {
         enum Kind { Map, Zone, Area, Place } kind = Map;
@@ -75,7 +88,10 @@ namespace wxl_modern_adt::fog::styles
         uint32_t id = 0;                 ///< Zone, Area: the AreaTable id
         float x = 0.0f, y = 0.0f;        ///< Place: the circle's centre (world axes)
         float radius = 0.0f, fade = 0.0f;
-        uint32_t style = 0;              ///< index in StyleSet::styles
+        static constexpr uint32_t kNoStyle = ~0u;
+        uint32_t style = 0;              ///< index in StyleSet::styles; kNoStyle: the rule gives a frontier only
+        bool hasFrontier = false;        ///< the rule gives "frontier" (map, zone and area rules only)
+        Frontier frontier = Frontier::File;
     };
 
     struct StyleSet
@@ -109,6 +125,10 @@ namespace wxl_modern_adt::fog::styles
         int baseRule = -1;        ///< its rule (-1: the default)
         uint64_t key = 0;         ///< changes when another rule is chosen or a place starts or stops being blended
         std::string why;          ///< for the log
+        /// The frontier: the first area rule of the subzone that gives one, else the first zone rule, else the first map
+        /// rule, else File; frontierRule its rule (-1: none gave one).
+        Frontier frontier = Frontier::File;
+        int frontierRule = -1;
     };
 
     /// The style at `where` (see the file's head).

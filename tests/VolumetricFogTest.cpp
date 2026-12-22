@@ -55,17 +55,33 @@ int main()
     }
 
     // The block's rows.
-    wall::Shape town;
-    town.circles.push_back({3612.8f, -104.6f, 510.8f});
+    wall::Shape circle;
+    circle.circles.push_back({3612.8f, -104.6f, 510.8f});
     const Look look;
     const Grid grid = GridFor(1920, 1080);
     {
         const float camera[3] = {3612.8f, -104.6f, 40.0f};
         uint32_t left = 9;
-        const Params p = Make(LookingEast(camera), look, town, grid, left);
-        Check(left == 0 && p.count == kFixedRows + 1 && p.Bytes() == (kFixedRows + 1) * 16, "Quillgrave's circle: one row after the fixed ones");
+        const Params p = Make(LookingEast(camera), look, circle, grid, left);
+        Check(left == 0 && p.count == kFixedRows + 1 && p.Bytes() == (kFixedRows + 1) * 16, "the frontier's circle: one row after the fixed ones");
         Check(p.rows[kFixedRows][0] == 3612.8f && p.rows[kFixedRows][2] == 510.8f && p.rows[33][2] == 1.0f && p.rows[33][3] == 0.0f, "the circle and its count");
-        Check(p.rows[21][0] == 160.0f && p.rows[21][2] == 128.0f && p.rows[22][0] == kNear && p.rows[22][1] == kFar, "the grid and the slices");
+        Check(p.rows[21][0] == 160.0f && p.rows[21][2] == 128.0f && p.rows[22][0] == kNear && p.rows[22][1] == kFallbackFar,
+              "the grid and the slices (no far clip: the fallback's end)");
+
+        // The slices end at the frame's far clip (the player's view distance), held to what the client draws.
+        View seen = LookingEast(camera);
+        seen.farClip = 1277.0f;
+        const Params atClip = Make(seen, look, circle, grid, left);
+        Check(atClip.rows[22][0] == kNear && atClip.rows[22][1] == 1277.0f && atClip.rows[22][2] == std::log(1277.0f / kNear) &&
+                  atClip.rows[22][3] == 1.0f / std::log(1277.0f / kNear) && atClip.rows[21][2] == 128.0f,
+              "a far clip of 1277 yards: the slices from 0.5 to 1277 yards, still 128 of them");
+        Check(FarOf(kFarCeiling) == kFarCeiling && FarOf(kFarFloor) == kFarFloor && FarOf(800.0f) == 800.0f &&
+                  std::fabs(kFarFloor - 183.33333f) < 1.0e-3f && std::fabs(kFarCeiling - 1583.3333f) < 1.0e-3f,
+              "the far clip as it is between World::ValidateFarClip's floor and ceiling");
+        Check(FarOf(50.0f) == kFarFloor && FarOf(100000.0f) == kFarCeiling, "a far clip outside them held to them");
+        Check(FarOf(0.0f) == kFallbackFar && FarOf(-5.0f) == kFallbackFar && FarOf(std::nanf("")) == kFallbackFar &&
+                  FarOf(INFINITY) == kFallbackFar,
+              "no far clip, a negative one or not a number: the fallback 1200 yards");
         Check(p.rows[23][0] == 150.0f && p.rows[23][2] == 0.06f && p.rows[24][0] == 200.0f && p.rows[28][3] == 0.0f,
               "the wall's band and height; no record: the plain colour");
         Check(p.rows[26][2] == 1.0f, "no record: the sun straight up");
@@ -91,13 +107,13 @@ int main()
     {
         const float camera[3] = {3612.8f, -104.6f, 40.0f};
         uint32_t left = 0;
-        const Params p = Make(LookingEast(camera), look, town, grid, left);
+        const Params p = Make(LookingEast(camera), look, circle, grid, left);
         wall::Params d3d9;
         bool same = true;
         for (float x : {3700.0f, 3900.0f, 3990.0f, 4050.0f, 4123.6f, 4200.0f})
             for (float z : {1.0f, 150.0f, 250.0f, 420.0f}) {
                 const float at[3] = {x, -104.6f, z};
-                const float want = wall::Density(d3d9, wall::SignedDistance(town, x, -104.6f), z);
+                const float want = wall::Density(d3d9, wall::SignedDistance(circle, x, -104.6f), z);
                 same = same && std::fabs(PlainDensity(p, at) - want) <= 1.0e-6f;
             }
         Check(same, "the plain wall's density is the Direct3D 9 wall's at 24 points");
@@ -109,7 +125,7 @@ int main()
     {
         const float camera[3] = {3612.8f + 310.8f, -104.6f, 40.0f};
         uint32_t left = 0;
-        const Params p = Make(LookingEast(camera), look, town, grid, left);
+        const Params p = Make(LookingEast(camera), look, circle, grid, left);
         const std::vector<float> volume = PlainVolume(p, grid);
         const uint32_t i = grid.x / 2, j = grid.y / 2;
         auto at = [&](uint32_t s) { return &volume[((static_cast<size_t>(s) * grid.y + j) * grid.x + i) * 4]; };
@@ -118,7 +134,7 @@ int main()
             falling = falling && at(s)[3] <= at(s - 1)[3] + 1.0e-6f;
         Check(falling, "the share of the scene left never rises along a column");
         wall::Params d3d9;
-        wall::Field field = wall::Bake(town, d3d9.inside + d3d9.reach + 64.0f, 8.0f, 1024);
+        wall::Field field = wall::Bake(circle, wall::BakeMargin(d3d9), 8.0f, 1024);
         const float dir[3] = {1.0f, 0.0f, 0.0f};
         // The centre column's ray, the length of the volume (its last slice's far side along it).
         const float ray = std::sqrt(1.0f + std::pow((((i + 0.5f) / grid.x) * 2.0f - 1.0f) / p.rows[15][0], 2.0f) +
@@ -126,7 +142,7 @@ int main()
         // Along the ray, at the far side of the slices (what the volume holds there), against the march to the same length.
         float worst = 0.0f;
         for (uint32_t s = 60; s < grid.z; s += 2) {
-            const float length = kNear * std::exp((s + 1.0f) / grid.z * std::log(kFar / kNear)) * ray;
+            const float length = kNear * std::exp((s + 1.0f) / grid.z * std::log(p.rows[22][1] / kNear)) * ray;
             const wall::March m = wall::MarchRay(field, d3d9, camera, dir, length, 0.5f);
             const float t = at(s)[3];
             worst = std::max(worst, std::fabs(t - std::exp(-m.depth)));
@@ -139,6 +155,80 @@ int main()
         float out[4] = {};
         Check(PlainPixel(p, grid, volume, 960.5f, 540.5f, 1.0f, out) && out[3] > 0.99f, "the sky looking out: the wall all but opaque");
         Check(std::fabs(out[0] - 0.6f) < 0.02f && std::fabs(out[2] - 0.8f) < 0.02f, "...in the plain colour");
+    }
+
+    // A still camera before a face a few yards into a sharp band (the fog on a mountain where it starts): the slices' jitter
+    // (FogWallNative.cpp's 8 Halton offsets) moves each froxel's sample along its slice, the history (0.9) averages them.
+    // The history is read at the cell's centre: the face's fog holds still and is the one a fine march gives. (Read at the
+    // jittered point's far side, as it was, the history slid off the face: there the twin gave an opacity of 0.002 to 0.08,
+    // moving up to 0.12 a frame, where the fine march gives about 0.35.)
+    {
+        static constexpr float kJitter[8] = {0.5f, 0.25f, 0.75f, 0.125f, 0.625f, 0.375f, 0.875f, 0.0625f};
+        const float camera[3] = {3612.8f + 200.0f, -104.6f, 40.0f};
+        Look sharp = look;
+        sharp.inside = 10.0f;   // the fog from 10 yards before the frontier, 310.8 yards on: whole there
+        const Grid small{16, 9, 128};
+        View v = LookingEast(camera);
+        v.farClip = 1277.0f;
+        // The frame before's world axes to view space (LookingEast's inverse): world x is view z, y is -view x, z is view y.
+        const float toView[3][4] = {{0.0f, 0.0f, 1.0f, 0.0f}, {-1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}};
+        std::memcpy(v.beforeToView, toView, sizeof toView);
+        std::memcpy(v.beforeCamera, camera, sizeof v.beforeCamera);
+        // The face: pixels along the screen's middle row, the scene 302 to 317 yards on (the band's first yards).
+        constexpr int kPixels = 16;
+        auto viewZ = [](int k) { return 302.0f + static_cast<float>(k); };
+        std::vector<float> history;
+        float last[kPixels] = {}, least[kPixels], most[kPixels], sum[kPixels] = {};
+        for (int k = 0; k < kPixels; ++k)
+            least[k] = 2.0f, most[k] = -1.0f;
+        float step = 0.0f;
+        Params p;
+        for (int frame = 0; frame < 96; ++frame) {
+            View f = v;
+            f.jitter = kJitter[frame % 8];
+            f.history = frame ? 0.9f : 0.0f;
+            uint32_t left = 0;
+            p = Make(f, sharp, circle, small, left);
+            std::vector<float> media = PlainMedia(p, small);
+            BlendHistory(p, small, media, history);
+            const std::vector<float> volume = Integrate(p, small, media);
+            history = media;
+            for (int k = 0; k < kPixels; ++k) {
+                float o[4] = {};
+                PlainPixel(p, small, volume, 960.5f + 8.0f * k, 540.5f, p.rows[14][2] / viewZ(k) + p.rows[14][3], o);
+                if (frame >= 48) {
+                    step = std::max(step, std::fabs(o[3] - last[k]));
+                    least[k] = std::min(least[k], o[3]), most[k] = std::max(most[k], o[3]);
+                    sum[k] += o[3];
+                }
+                last[k] = o[3];
+            }
+        }
+        // Against a fine march of the plain density along each pixel's ray to the face.
+        float spread = 0.0f, apart = 0.0f;
+        for (int k = 0; k < kPixels; ++k) {
+            spread = std::max(spread, most[k] - least[k]);
+            const float wx = (960.5f + 8.0f * k) / 1920.0f, wy = 540.5f / 1080.0f;
+            const float ray[3] = {(wx * 2.0f - 1.0f) / p.rows[15][0], (1.0f - wy * 2.0f) / p.rows[15][1], 1.0f};
+            float depth = 0.0f;
+            constexpr int kSteps = 4000;
+            for (int s = 0; s < kSteps; ++s) {
+                const float z = (s + 0.5f) / kSteps * viewZ(k);
+                float at[3];
+                for (int c = 0; c < 3; ++c)
+                    at[c] = camera[c] + (ray[0] * p.rows[17][c] + ray[1] * p.rows[18][c] + ray[2] * p.rows[19][c]) * z;
+                depth += PlainDensity(p, at) * viewZ(k) / kSteps * std::sqrt(ray[0] * ray[0] + ray[1] * ray[1] + 1.0f);
+            }
+            const float want = 1.0f - std::exp(-depth);
+            apart = std::max(apart, std::fabs(sum[k] / 48.0f - want));
+            if (k % 5 == 0)
+                std::printf("     a still camera, the face %.0f yards on: opacity %.3f to %.3f over frames 48 to 95, the fine march %.3f\n", viewZ(k),
+                            least[k], most[k], want);
+        }
+        std::printf("     at most %.4f a frame, %.4f in all; the mean at most %.4f from the fine march\n", step, spread, apart);
+        // The froxels' own blur: a slice is about 18 yards deep there, its media whole across it (the fog starts up to a slice early).
+        Check(apart < 0.15f, "a still camera: the fog on a face where the band starts is the fine march's on average, within a slice's blur");
+        Check(spread < 0.08f && step < 0.07f, "...and it holds within a few hundredths, frame after frame");
     }
 
     // The other sources: a VFOG and a liquid fog after the frontier, read back as the program reads them.
@@ -166,7 +256,7 @@ int main()
         s.mode = 2;
         s.vfogNoise = s.liquidNoise = 0.0f;
         uint32_t left = 0, out = 9;
-        const Params p = Make(LookingEast(camera), look, town, grid, left, &s, &out);
+        const Params p = Make(LookingEast(camera), look, circle, grid, left, &s, &out);
         const uint32_t first = kFixedRows + 1;
         Check(out == 0 && p.rows[34][0] == 2.0f && p.rows[34][1] == 1.0f && p.rows[34][2] == static_cast<float>(first) && p.rows[34][3] == 2.0f,
               "the counts, the first source row after the frontier's circle, the mode");
@@ -208,7 +298,7 @@ int main()
         lit.ambient[0] = lit.ambient[1] = lit.ambient[2] = 0.25f;
         View sunny = LookingEast(camera);
         sunny.sunColour[0] = sunny.sunColour[1] = sunny.sunColour[2] = 1.0f;
-        const Params q = Make(sunny, look, town, grid, left, &lit, &out);
+        const Params q = Make(sunny, look, circle, grid, left, &lit, &out);
         SourceMedia(q, atBox, dir, 87.2f, 1.0f, m);
         // No record: the sun straight up, at right angles to the ray: ((1 - g) / sqrt(1 + g^2))^3, g 0.3.
         const float ph = std::pow(0.7f / std::sqrt(1.09f), 3.0f);
@@ -216,8 +306,8 @@ int main()
         // No sources, or mode 0: the block is the wall's alone (its rows up to the frontier the same).
         Sources off = s;
         off.mode = 0;
-        const Params r = Make(LookingEast(camera), look, town, grid, left, &off, &out);
-        const Params w = Make(LookingEast(camera), look, town, grid, left);
+        const Params r = Make(LookingEast(camera), look, circle, grid, left, &off, &out);
+        const Params w = Make(LookingEast(camera), look, circle, grid, left);
         Check(r.count == w.count && out == 3 && r.rows[34][0] == 0.0f && r.rows[34][1] == 0.0f && r.rows[34][3] == 0.0f &&
                   std::memcmp(r.rows, w.rows, sizeof(float) * 4 * 34) == 0 &&
                   std::memcmp(r.rows[kFixedRows], w.rows[kFixedRows], sizeof(float) * 4 * (w.count - kFixedRows)) == 0,
@@ -226,7 +316,7 @@ int main()
         Sources many = s;
         many.vfogs.assign(40, box);
         many.liquids.assign(80, pool);
-        const Params f = Make(LookingEast(camera), look, town, grid, left, &many, &out);
+        const Params f = Make(LookingEast(camera), look, circle, grid, left, &many, &out);
         Check(f.rows[34][0] == static_cast<float>(kMaxVfogs) && f.count <= kMaxRows && out == 120 - kMaxVfogs - static_cast<uint32_t>(f.rows[34][1]),
               "too many sources: the nearest VFOG first, the liquid fogs in the rows left, the rest counted out");
         // The plain volume with the sources: the box seen from the camera holds back light along the centre column.
@@ -234,7 +324,7 @@ int main()
         const std::vector<float> wallOnly = PlainVolume(w, grid);
         const uint32_t i = grid.x / 2, j = grid.y / 2;
         // 180 yards on: past the box (37 to 137 yards ahead), short of the wall's band (258 yards ahead).
-        const uint32_t s180 = static_cast<uint32_t>(std::log(180.0f / kNear) / std::log(kFar / kNear) * grid.z);
+        const uint32_t s180 = static_cast<uint32_t>(std::log(180.0f / kNear) / std::log(p.rows[22][1] / kNear) * grid.z);
         const size_t at = ((static_cast<size_t>(s180) * grid.y + j) * grid.x + i) * 4 + 3;
         std::printf("     the centre column 180 yards on: %.4f of the scene left with the box, %.4f with the wall alone\n", volume[at], wallOnly[at]);
         Check(volume[at] < wallOnly[at] - 0.01f, "the twin's volume takes the sources (the box on the centre column)");
@@ -253,14 +343,14 @@ int main()
         f.colour[0] = 0.376f, f.colour[1] = 0.518f, f.colour[2] = 0.616f;
         s.vfogs.push_back(f);
         uint32_t left = 0, out = 0;
-        const Params p = Make(LookingEast(camera), look, town, grid, left, &s, &out);
+        const Params p = Make(LookingEast(camera), look, circle, grid, left, &s, &out);
         Check(p.rows[17][3] == 1.0f, "the wall there and a VFOG: row 17.w 1 (a VFOG gives way wholly in the wall's band)");
         const float rel[3] = {4066.6f - camera[0], 0.0f, 0.0f};
         const float dir[3] = {1.0f, 0.0f, 0.0f};
         float m[4];
         SourceMedia(p, rel, dir, rel[0], 1.0f, m);
         s.vfogInWall = 1.0f;
-        const Params kept = Make(LookingEast(camera), look, town, grid, left, &s, &out);
+        const Params kept = Make(LookingEast(camera), look, circle, grid, left, &s, &out);
         float k[4];
         SourceMedia(kept, rel, dir, rel[0], 1.0f, k);
         const float pt[3] = {4066.6f, -104.6f, 172.0f};
