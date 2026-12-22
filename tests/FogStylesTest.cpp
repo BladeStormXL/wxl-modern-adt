@@ -146,9 +146,9 @@ namespace
         // The VFOG halved on map 2863 by the style "tale".
         Where w;
         w.map = 2863;
-        const Choice onQuillgrave = Choose(set, w);
-        Check(onQuillgrave.style.vfogDensity == 0.5f, "the shipped style on 2863: the VFOG halved");
-        Check(onQuillgrave.frontier == Frontier::Chunks, "the shipped file: map 2863's wall along its impassable chunks");
+        const Choice onMap = Choose(set, w);
+        Check(onMap.style.vfogDensity == 0.5f, "the shipped style on 2863: the VFOG halved");
+        Check(onMap.frontier == Frontier::Chunks, "the shipped file: map 2863's wall along its impassable chunks");
         bool fileElsewhere = true;
         for (int32_t map : {0, 1, 2706, 2773, 2910}) {
             Where o;

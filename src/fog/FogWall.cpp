@@ -148,10 +148,9 @@ namespace wxl_modern_adt::fog::wall
         }
 
         /// The top of the liquids of a chunk (NaN: none): its tile's MH2O instances for the chunk (Liquid::CAreaData::GetChunkDesc
-        /// 0x008A3070 takes the chunk's aIndex x + 16 y, as CMapChunk::CreateLiquids 0x007C5690 asks it: wow_tlk_x64
-        /// LiquidSystem/LiquidData.cpp lines 32-40, WorldClient/MapChunk.cpp lines 754-792), the largest max_height_level
-        /// (wowdev ADT/v18.md lines 537-560), a depth-only instance at 0 (the same page, lines 609-657); a fog volume (a
-        /// visual-only material) is no surface.
+        /// 0x008A3070 takes the chunk's aIndex x + 16 y, as CMapChunk::CreateLiquids 0x007C5690 asks it), the largest
+        /// max_height_level, a depth-only instance at 0 (both as wowdev.wiki's ADT/v18 page lays MH2O out); a fog volume
+        /// (a visual-only material) is no surface.
         float LiquidTop(const client::CMapArea* area, const client::CMapChunk* chunk)
         {
             float top = std::numeric_limits<float>::quiet_NaN();

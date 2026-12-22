@@ -110,11 +110,11 @@ int main()
                   baked.x0 + (baked.width - 1) * baked.step >= box[2] + p.inside + wxl_modern_adt::fog::kFarCeiling &&
                   baked.y0 + (baked.height - 1) * baked.step >= box[3] + p.inside + wxl_modern_adt::fog::kFarCeiling,
               "the baked field covers inside + the farthest reach around the frontier");
-        Shape quillgrave;
-        quillgrave.circles.push_back({3612.8f, -104.6f, 510.8f});
-        const Field q = Bake(quillgrave, BakeMargin(p), 8.0f, 1024);
-        std::printf("     Quillgrave's field at the farthest reach: %u x %u of %.2f yards\n", q.width, q.height, q.step);
-        Check(q.step == 8.0f && q.width <= 1024 && q.height <= 1024, "Quillgrave's field: still 8 yards a sample, under 1024 a side");
+        Shape smaller;
+        smaller.circles.push_back({3612.8f, -104.6f, 510.8f});
+        const Field q = Bake(smaller, BakeMargin(p), 8.0f, 1024);
+        std::printf("     a circle of 510.8 yards' field at the farthest reach: %u x %u of %.2f yards\n", q.width, q.height, q.step);
+        Check(q.step == 8.0f && q.width <= 1024 && q.height <= 1024, "a circle of 510.8 yards' field: still 8 yards a sample, under 1024 a side");
     }
 
     // The server's boundary file (the map-boundary tool, version 1), read as it is.
