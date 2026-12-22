@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The fog wall's frontier from the map's impassable chunks (fog_styles.json "frontier": "chunks"), apart from the client so
-// the tests hold it. The owner walls a zone in the map editor with the MCNK impassable flag (0x2): CMapChunk::Create
+// the tests hold it. A map editor walls a zone with the MCNK impassable flag (0x2): CMapChunk::Create
 // (Wow.exe 12340 0x007C64B0) keeps it as the chunk's MAPOBJ_FLAG_IMPASSABLE (64), and CMap::GetChunkFacets (0x007A5A60)
-// walls every side of such a chunk with CMap::CreateImpassableFacets (0x007A43D0) (wow_tlk_x64 WorldClient/MapFacet.cpp
-// lines 158-193 and 604-691). The fog wall follows the same chunks: an impassable chunk lies past the frontier (the fog
-// whole there), and so does all that the impassable chunks do not enclose (PastFrontier); a passable cell they enclose lies
-// inside, at its distance to the nearest cell past the frontier.
+// walls every side of such a chunk with CMap::CreateImpassableFacets (0x007A43D0). The fog wall follows the same chunks:
+// an impassable chunk lies past the frontier (the fog whole there), and so does all that the impassable chunks do not
+// enclose (PastFrontier); a passable cell they enclose lies inside, at its distance to the nearest cell past the frontier.
 //
 // A chunk is a cell (u, v) of the world's 1024 x 1024 grid of kChunkYards: x from -kHalfWorld + u k to -kHalfWorld + (u + 1) k,
 // y the same with v. The client's chunk (cOffset, CMapChunk::Create: its top left x = 17066.666 - cOffset.y k, y =
@@ -77,8 +76,8 @@ namespace wxl_modern_adt::fog::wall
     std::vector<uint32_t> SmoothBlock(uint32_t side, uint32_t axis, const std::vector<float>& weights);
 
     /// The fog's floor in each loaded chunk (the "chunks" frontier): the chunk's ground, the mean of its 145 heights over
-    /// its top left corner's (CMapChunk::CreateBounds 0x007C5220 takes the same heights plus topLeftCoords.z for its box,
-    /// wow_tlk_x64 WorldClient/MapChunk.cpp lines 577-616), or the top of a liquid that lies above it (its MH2O instances'
+    /// its top left corner's (CMapChunk::CreateBounds 0x007C5220 takes the same heights plus topLeftCoords.z for its
+    /// box), or the top of a liquid that lies above it (its MH2O instances'
     /// largest maxHeight), whichever is higher. Between cell centres the floor is bilinear over the cells known (their
     /// weights made whole again); none known: the fallback.
     struct HeightGrid

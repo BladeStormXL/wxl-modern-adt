@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The fog wall's frontier as numbers (fog/FogWallShape.hpp): the signed distance of circles and polygons, its grid and its
 // 16-bit coding, and the march the pass makes (deep inside nothing, at the frontier looking out opaque, the height fading),
-// with Quillgrave's provisional frontier (Light 15200's circle).
+// with a frontier taken from a light of map 2863 (Light 15200's circle).
 
 #include "Check.hpp"
 #include "fog/FogWallFrontier.hpp"
@@ -110,11 +110,11 @@ int main()
                   baked.x0 + (baked.width - 1) * baked.step >= box[2] + p.inside + wxl_modern_adt::fog::kFarCeiling &&
                   baked.y0 + (baked.height - 1) * baked.step >= box[3] + p.inside + wxl_modern_adt::fog::kFarCeiling,
               "the baked field covers inside + the farthest reach around the frontier");
-        Shape quillgrave;
-        quillgrave.circles.push_back({3612.8f, -104.6f, 510.8f});
-        const Field q = Bake(quillgrave, BakeMargin(p), 8.0f, 1024);
-        std::printf("     Quillgrave's field at the farthest reach: %u x %u of %.2f yards\n", q.width, q.height, q.step);
-        Check(q.step == 8.0f && q.width <= 1024 && q.height <= 1024, "Quillgrave's field: still 8 yards a sample, under 1024 a side");
+        Shape smaller;
+        smaller.circles.push_back({3612.8f, -104.6f, 510.8f});
+        const Field q = Bake(smaller, BakeMargin(p), 8.0f, 1024);
+        std::printf("     a circle of 510.8 yards' field at the farthest reach: %u x %u of %.2f yards\n", q.width, q.height, q.step);
+        Check(q.step == 8.0f && q.width <= 1024 && q.height <= 1024, "a circle of 510.8 yards' field: still 8 yards a sample, under 1024 a side");
     }
 
     // The server's boundary file (the map-boundary tool, version 1), read as it is.
@@ -138,11 +138,11 @@ int main()
         Check(!ParseBoundary("{\"version\":1,", maps, error) && !error.empty(), "a cut file is refused, with why");
     }
 
-    // Quillgrave (2863), provisional frontier: Light 15200 (light.db2: GameCoords 3612.8, -104.6, 103.5; FalloffEnd 510.8).
-    Shape town;
-    town.circles.push_back({3612.8f, -104.6f, 510.8f});
-    const float centre = SignedDistance(town, 3700.0f, -50.0f);
-    std::printf("     Quillgrave: the town's centre (3700, -50) %.1f yards inside\n", centre);
-    Check(std::fabs(centre - 407.9f) < 0.5f && Reaches(p, centre), "the town's centre is 408 yards inside: the pass runs there");
+    // Map 2863, a frontier taken from a light: Light 15200 (light.db2: GameCoords 3612.8, -104.6, 103.5; FalloffEnd 510.8).
+    Shape ofLight;
+    ofLight.circles.push_back({3612.8f, -104.6f, 510.8f});
+    const float centre = SignedDistance(ofLight, 3700.0f, -50.0f);
+    std::printf("     Light 15200's circle: the point (3700, -50) %.1f yards inside\n", centre);
+    Check(std::fabs(centre - 407.9f) < 0.5f && Reaches(p, centre), "the point (3700, -50) is 408 yards inside: the pass runs there");
     return Result();
 }
